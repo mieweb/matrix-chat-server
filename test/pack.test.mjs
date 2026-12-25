@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 test('the tarball mounts on an existing Fastify host without a second listener or network dependency', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'embedded-host-'))
@@ -13,18 +14,58 @@ test('the tarball mounts on an existing Fastify host without a second listener o
     }),
   )
   await writeFile(join(cwd, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
-  execFileSync(
-    'npm',
-    [
-      'install',
-      '--no-audit',
-      '--no-fund',
-      '--ignore-scripts',
-      '--prefer-offline',
-      './' + packed.filename,
-      'fastify@5.12.10',
-    ],
-    { cwd },
+  const install = (...packages) =>
+    execFileSync(
+      'npm',
+      ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-offline', ...packages],
+      { cwd },
+    )
+  const compile = async (source) => {
+    await writeFile(join(cwd, 'host.ts'), source)
+    execFileSync(
+      process.execPath,
+      [
+        fileURLToPath(import.meta.resolve('typescript/bin/tsc')),
+        '--noEmit',
+        '--strict',
+        '--exactOptionalPropertyTypes',
+        '--skipLibCheck',
+        'false',
+        '--target',
+        'es2023',
+        '--module',
+        'nodenext',
+        'host.ts',
+      ],
+      { cwd, stdio: 'inherit' },
+    )
+  }
+  const setup = `
+    import { createMatrixServer, createMemoryStorage } from '@mieweb/matrix-chat-server'
+    const chat = createMatrixServer({
+      serverName: 'hospital.example.org', storage: createMemoryStorage(),
+      identity: { authenticate: (id: string) => ({ id }), isActive: () => true },
+    })
+  `
+  // Compile the packed declarations before installing the optional Fastify peer.
+  install('./' + packed.filename, '@types/node@24.19.5', 'hono@5.0.5')
+  await compile(
+    setup +
+      `
+    import { Hono } from 'hono'
+    new Hono().all('/_matrix/*', (c) => chat.handle(c.req.raw))
+  `,
+  )
+  install('fastify@5.12.10')
+  await compile(
+    setup +
+      `
+    import Fastify, { type FastifyPluginAsync } from 'fastify'
+    const plugin: FastifyPluginAsync = chat.fastify()
+    await Fastify().register(chat.fastify())
+    // @ts-expect-error A plugin cannot be mounted onto a host without route().
+    await chat.fastify()({}, {})
+  `,
   )
   execFileSync(
     process.execPath,
