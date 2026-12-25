@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { RECONFIRM, validReconfirmation } from './revisions.js'
+import { recordNotices, delivery, type NoticeRow } from './notifications.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { MatrixError } from './errors.js'
 import { handleRoom, membership, roomState } from './rooms.js'
@@ -5,7 +8,8 @@ import { payload } from './request.js'
 import type { Content, RoomData, RoomEvent } from './model.js'
 import type { Options } from './index.js'
 
-interface State extends RoomData {
+export interface State extends RoomData {
+  notices?: NoticeRow[]
   positions: Record<string, number>
 }
 type Resolve = (headers: Headers) => Promise<{ user_id: string; device_id: string }>
@@ -21,9 +25,16 @@ function segments(pathname: string) {
   }
 }
 
-function validateEvent(_previous: RoomEvent[], next: RoomEvent) {
-  if (next.type !== 'm.room.message')
+function validateEvent(previous: RoomEvent[], next: RoomEvent) {
+  if (next.type === 'm.room.message') return
+  if (next.type !== RECONFIRM)
     throw new MatrixError(400, 'M_INVALID_PARAM', 'Unsupported event type')
+  if (!validReconfirmation(next.room_id, previous, next.sender, next.content))
+    throw new MatrixError(
+      409,
+      'M_INVALID_PARAM',
+      'The reply or its context is no longer valid for this author',
+    )
 }
 
 // The room document's version is a local sync position. Room pagination uses
@@ -36,15 +47,28 @@ async function sync(
   query: URLSearchParams,
 ) {
   const since = query.get('since')
-  if (since !== null && (!/^s\d+$/.test(since) || Number(since.slice(1)) > version)) throw bad()
-  const after = since === null ? 0 : Number(since.slice(1))
+  const cursor = since?.match(/^s(\d+)(?:\.([A-Za-z0-9_-]{43}))?$/)
+  if (since !== null && (!cursor || Number(cursor[1]) > version)) throw bad()
+  const visibleRooms = []
+  const hidden = []
+  for (const room of data.rooms) {
+    const member = room.events.findLast((e) => e.type === 'm.room.member' && e.state_key === userId)
+    if (!member) continue
+    if (await allowed('GET', ['rooms', room.id, 'messages'])) visibleRooms.push({ room, member })
+    else hidden.push(room.id)
+  }
+  // A host policy change may restore access without writing a Matrix event.
+  // Bind the cursor to the denied room set so it can't skip intervening edits.
+  const scope = hidden.length
+    ? createHash('sha256').update(JSON.stringify(hidden)).digest('base64url')
+    : undefined
+  const reset = since !== null && cursor?.[2] !== scope
+  const after = reset ? 0 : Number(cursor?.[1] ?? 0)
   const changes = (event: RoomEvent) => data.positions[event.event_id] > after
   const join: Content = {},
     invite: Content = {},
     leave: Content = {}
-  for (const room of data.rooms) {
-    const member = room.events.findLast((e) => e.type === 'm.room.member' && e.state_key === userId)
-    if (!member || !(await allowed('GET', ['rooms', room.id, 'messages']))) continue
+  for (const { room, member } of visibleRooms) {
     const status = member.content.membership
     if (status === 'invite' && changes(member)) {
       const state = roomState(room).filter(
@@ -84,14 +108,21 @@ async function sync(
       account_data: { events: [] },
     }
   }
+  const notices = (data.notices ?? [])
+    .filter((n) => n.recipient === userId && join[n.roomId] && data.positions[n.editId] > after)
+    .map((n) => ({
+      type: 'org.mieweb.superchat.review',
+      content: { room_id: n.roomId, edit_id: n.editId },
+    }))
   const rooms = { join, invite, leave }
-  const changed = Object.values(rooms).some((group) => Object.keys(group).length)
+  const changed = reset || Object.values(rooms).some((group) => Object.keys(group).length)
   return {
     changed,
     body: {
-      next_batch: 's' + version,
+      next_batch: 's' + version + (scope ? '.' + scope : ''),
+      ...(reset && { 'org.mieweb.superchat.reset': true }),
       rooms,
-      account_data: { events: [] },
+      account_data: { events: notices },
       presence: { events: [] },
       to_device: { events: [] },
     },
@@ -106,7 +137,7 @@ export function timeline<S>(options: Options<S>, resolve: Resolve) {
     const data: State = row ? JSON.parse(row.data) : { rooms: [], transactions: {}, positions: {} }
     return { data, version: row?.version ?? 0 }
   }
-  return async (request: Request, url: URL) => {
+  const route = async (request: Request, url: URL) => {
     const { method, headers, signal } = request
     const path = segments(url.pathname)
     const query = url.searchParams
@@ -166,6 +197,7 @@ export function timeline<S>(options: Options<S>, resolve: Resolve) {
           if (!(await identity.isActive(id))) throw denied()
         }
         data.positions[event.event_id] = version + 1
+        await recordNotices(data, event, options.push)
       }
       const text = JSON.stringify(data)
       if (Buffer.byteLength(text) > 8 * 1024 * 1024)
@@ -179,4 +211,5 @@ export function timeline<S>(options: Options<S>, resolve: Resolve) {
       await delay(conflicts * 2, undefined, { signal })
     }
   }
+  return { route, deliverPending: delivery(options, key, read) }
 }

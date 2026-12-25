@@ -29,3 +29,5 @@ The server passed 21 tests. The lab passed 23 and skipped nine database cases. I
 The reference gateway orders writes, copies complete snapshots to its peers, keeps an archive in SQLite and wakes connected viewers. Each embedded installation must own its sessions, events, access decisions and reconnect positions. Future federation will require authenticated event exchange and independent room state resolution. Copying snapshots between databases does not establish federation.
 
 Room version 12 fields describe the local test format. IDs are opaque local identifiers. No signed federation PDUs, end-to-end encryption, media, public rooms, room upgrades, client filters or server-to-server delivery are implemented. Use current room state rather than relying on historical membership queries.
+
+Treat `next_batch` as an opaque value. When host permissions change the set of hidden rooms, the next sync includes `org.mieweb.superchat.reset: true` and a fresh authorized snapshot. Clear the prior projection, fill gaps using history and deduplicate by event ID. This reset is a pilot extension. A revoked device receives an authentication error instead.

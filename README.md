@@ -41,3 +41,7 @@ See [the Fastify and MIE ChimeraDB mount](examples/fastify/chimera.mjs) and [sto
 4. As Alice, resume sync with `?since={next_batch}&timeout=10000`. Save the new cursor after applying the complete batch. Use the timeline's `prev_batch` with `/rooms/{roomId}/messages?dir=b&from={prev_batch}` for earlier events.
 
 This pilot stores all rooms for one server name in one bounded document, separate from device and account records. Each write commits events, state changes and deduplication keys together. At 8 MiB of room data new writes fail. Size limits, polling, shared history and cleanup of expired session records make this suitable only for small synthetic pilots.
+
+## Preserve reply context
+
+Import the browser-safe helpers from `@mieweb/matrix-chat-server/revisions`. Capture the event IDs visible at the start of composition. Use the exact reviewed versions on confirmation, including bulk actions. See [SuperChat event semantics](docs/superchat-events.md) and the [synthetic import and export example](examples/replay/README.md).
