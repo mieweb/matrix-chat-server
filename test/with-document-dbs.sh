@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run the adapter suite with isolated, disposable databases on loopback.
+# Run the package suite with isolated, disposable databases on loopback.
 set -eu
 cd "$(dirname "$0")/.."
 npm run build
@@ -58,4 +58,6 @@ for (const name of ['MATRIX_MONGO_URI', 'MATRIX_CHIMERA_URI']) {
   }
 }
 NODE
-node --test test/storage-adapters.test.mjs test/sync.test.mjs test/recovery.test.mjs
+# Separate suites share ChimeraDB's oplog clock. Keep deliberate races inside
+# each test while preventing fixture cleanup from racing an unrelated suite.
+node --test --test-concurrency=1 test/*.test.mjs

@@ -20,11 +20,21 @@ Each request enters the named framework. Its host exchanges a selected fixture r
 
 The creating database orders updates with a conditional write. Peers refresh a local copy when they read or write the shared conversation. Their own storage also handles independent imports and comparison replays. A room requires its originating host to be available. This bridge is specific to the lab. Matrix federation remains disabled. The examples for applications with real logins are separate.
 
+## What a match means
+
+**Compare all** replays the same `superchat/v1` archive independently on each store and compares the normalized actions. It checks who sent, edited or reconfirmed which text. The inspector shows the selected viewer's messages. A match does not verify private notifications, raw event streams or membership timing.
+
+Version 1 stores a sequence. It can flatten a direct reply to the opening message when the intervening replies are unedited. A later edit to an intervening answer can affect the imported copy differently. Use an invitation to test future edits in the same room. Use import to test a separate replay. Export rejects histories it cannot represent safely, including some threaded conversations.
+
+The Matrix lab currently has English controls. The [original lab](https://superchat-lab.os.mieweb.org/) still offers language and direction controls and a way to leave a shared room with a copy.
+
 ## Verify the deployment
 
 Run these commands from the repository root with Node 24.18. Set `MIEWEB_UI_PATH` to the trusted built UI checkout in [the panel instructions](../superchat/README.md) for the browser checks.
 
 ```sh
+# The optional full integration run needs Docker and the pinned sample chats.
+SUPERCHAT_SAMPLES="$MIEWEB_UI_PATH/examples/superchat-lab/samples.mjs" sh test/with-document-dbs.sh
 node examples/public-lab/parity-verify.mjs https://superchat-{hono,fastify,meteor}.os.mieweb.org
 node examples/public-lab/public-verify.mjs https://superchat-lab.os.mieweb.org /tmp/lab-check
 node examples/public-lab/ui-parity.mjs /tmp/shared-check
@@ -34,8 +44,35 @@ node examples/public-lab/ui-parity.mjs /tmp/shared-check
 
 The deployment targets the existing lab guest, its loopback databases, four gateway listeners, and the pinned gateway revision in `deploy/build.sh`. The deployment scripts require its systemd service account, Node 24, Meteor's Node 26 runtime and the existing host-managed database environment files. They never publish credentials.
 
-1. On the build machine, run `npm ci`, `npm run check`, then `sh examples/public-lab/meteor/build-linux.sh /absolute/path/to/new-build`. This step needs the Meteor CLI and Docker.
-2. With a clean checkout and the UI reference built, run `bash examples/public-lab/deploy/build.sh /absolute/path/to/new-build/bundle /absolute/path/to/matrix-lab.tar.gz`. Publish the bundle and checksum on a GitHub prerelease pinned to the source commit.
-3. On the guest, fetch the release asset with `curl --fail --location` from that repository, verify the SHA-256 digest against the build receipt, and extract into a new `/opt/superchat-matrix/releases/<full-commit>` directory. Run `bash activate.sh stage` in that directory. Only loopback services start.
-4. Run `node examples/public-lab/parity-verify.mjs http://127.0.0.1:{4191,4192,4193}` in the release. After it passes, run `bash activate.sh enable`. The gateway is copied into a new directory and the existing service restarts with an additional route. Its old application, catalog and databases stay in place.
-5. Recheck all public URLs, the original lab and the browser tests. To undo a switch, run `bash activate.sh rollback` from the new release. Preserve the dedicated Matrix SQLite directory, document collections, host settings and previous release.
+### Publish from the build machine
+
+Use a clean, pushed checkout and a fresh build directory. Set `MIEWEB_UI_PATH` to the built reference above. The build needs the Meteor CLI, Docker and GitHub CLI with release access.
+
+```sh
+npm ci
+npm run check
+build=$(mktemp -d)
+sh examples/public-lab/meteor/build-linux.sh "$build/meteor"
+bash examples/public-lab/deploy/publish.sh "$build/meteor/bundle"
+```
+
+The script publishes the bundle and checksum as a [GitHub prerelease](https://github.com/mieweb/matrix-chat-server/releases) named `os-preview-<first 12 commit characters>`. Keep the full source commit and the SHA-256 printed by the build. Use a new commit for a corrected build. Leave existing releases intact.
+
+### Pull on the Linux guest
+
+Run the printed command from a trusted checkout of the deployment scripts. Only the command, source commit and checksum need to go through Manager. The guest downloads the bundle directly from GitHub over HTTPS. Use the digest from the build receipt, independently of the downloaded file.
+
+```sh
+bash examples/public-lab/deploy/pull.sh "$REVISION" "$SHA256"
+cd "/opt/superchat-matrix/releases/$REVISION"
+bash activate.sh stage
+```
+
+The pull verifies the checksum before extraction, checks the embedded revision and refuses to replace an existing directory. Staging restarts the two Matrix services on loopback. On an upgrade the existing gateway already points at those services. Wait for the services to become ready, then run the checks below. Enable the gateway only after the checks pass.
+
+```sh
+runuser -u superchat -- node examples/public-lab/parity-verify.mjs http://127.0.0.1:{4191,4192,4193}
+bash activate.sh enable
+```
+
+The gateway restarts with the additional routes. The old application, catalog and databases stay in place. Recheck all public URLs, the original lab and the browser tests. To undo a completed switch, run `bash activate.sh rollback` from the new release. Preserve the dedicated Matrix SQLite directory, document collections, host settings and previous release.
