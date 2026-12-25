@@ -57,3 +57,7 @@ The [Hono example](docs/hono.md) exchanges an existing authenticated request con
 ## Mount on Meteor
 
 The [Meteor example](examples/meteor/README.md) uses Meteor Accounts, a private MongoDB collection and the existing WebApp listener. Its disposable smoke test installs the same packed npm library and exchanges a verified DDP session for a Matrix device.
+
+## Try SuperChat
+
+[Run the local panel](examples/superchat/README.md) with a built UI checkout, then open the same room in two tabs as different people. The coffee scenario shows three earlier replies that need review and a fourth reply written after the edit. The mobile layout puts a single-tap action beside the timestamp. One action can reconfirm five replies together.

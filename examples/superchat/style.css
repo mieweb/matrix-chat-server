@@ -1,0 +1,385 @@
+body {
+  margin: 0;
+  background: #f3f6f9;
+  color: #162e42;
+  font-family: Inter, system-ui, sans-serif;
+}
+.demo {
+  max-width: 1200px;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  margin: auto;
+  padding: 0 26px;
+  font-size: 14px;
+}
+.demo button:not(:disabled),
+.demo select {
+  cursor: pointer;
+}
+.demo :focus-visible {
+  outline: 3px solid #1586aa;
+  outline-offset: 3px;
+}
+.d-header,
+.d-brand,
+.d-header label,
+.d-toolbar,
+.d-actions,
+.d-connection,
+.d-side h2,
+.d-state,
+.d-row,
+.d-row button,
+.d-replies li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.d-header {
+  gap: 22px;
+  padding: 22px 0;
+  flex-wrap: wrap;
+}
+.d-brand {
+  margin-inline-end: auto;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.7px;
+}
+.d-brand span {
+  display: grid;
+  place-items: center;
+  background: #135976;
+  color: white;
+  padding: 8px;
+  border-radius: 11px;
+}
+.d-brand small {
+  font-size: 13px;
+  color: #526b7f;
+  font-weight: 500;
+  letter-spacing: 0;
+  border-inline-start: 1px solid #cdd9e3;
+  padding-inline-start: 12px;
+  margin-inline-start: 3px;
+}
+.d-header label {
+  font-size: 13px;
+  color: #506477;
+}
+.d-header select,
+.demo-edit textarea {
+  border: 1px solid #d7e1e9;
+  border-radius: 8px;
+  background: white;
+  color: #17364b;
+  padding: 8px 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.d-frame {
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #dae4eb;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 3px 12px #234d6706;
+}
+.d-toolbar {
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 15px 23px;
+  border-bottom: 1px solid #e0e8ee;
+}
+.d-toolbar h1 {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.4px;
+}
+.d-connection {
+  font-size: 12px;
+  color: #536c7b;
+  gap: 6px;
+  margin-inline-end: auto;
+}
+.d-connection i {
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: #cf8f29;
+}
+.d-connection i.online {
+  background: #16885c;
+}
+.d-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 335px;
+  flex: 1;
+  min-height: 0;
+}
+.d-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.d-side {
+  position: relative;
+  padding: 24px;
+  overflow: auto;
+  border-inline-start: 1px solid #e2eaf0;
+  background: #fafcfd;
+}
+.d-side h2,
+.demo-edit h2 {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
+}
+.d-side h3 {
+  font-size: 14px;
+  font-weight: 650;
+  margin: 24px 0 10px;
+}
+.d-author,
+.d-footer,
+.d-note,
+.d-versions time {
+  color: #536b7b;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.d-author {
+  margin-top: 5px;
+}
+.d-versions {
+  margin: 18px 0 12px;
+  padding: 0;
+  border: 1px solid #dae4eb;
+  border-radius: 11px;
+  overflow: hidden;
+  background: white;
+}
+.d-versions li {
+  padding: 14px 15px;
+}
+.d-versions li + li {
+  border-top: 1px solid #d8e5ed;
+  background: #eff7fb;
+}
+.d-versions strong {
+  font-size: 12px;
+  color: #2d617c;
+}
+.d-versions p {
+  margin: 6px 0 8px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.d-replies li {
+  padding: 9px 0;
+  border-bottom: 1px solid #e4ebef;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.d-state {
+  font-size: 12px;
+  line-height: 17px;
+  gap: 4px;
+  font-weight: 500;
+  border-radius: 6px;
+  padding: 2px 7px;
+  color: #536475;
+  background: #edf1f5;
+}
+.d-state.needs_review {
+  color: #89500a;
+  background: #fff2d6;
+}
+.d-state.context_unknown {
+  color: #62458e;
+  background: #f2eaff;
+}
+.d-state.reconfirmed {
+  color: #0e6a50;
+  background: #dff6eb;
+}
+.d-note {
+  margin-top: 16px;
+}
+.d-row {
+  font-size: 12px;
+  line-height: 18px;
+  color: #607180;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.d-row.own {
+  justify-content: flex-end;
+}
+.d-row button {
+  gap: 4px;
+  min-height: 24px;
+  min-width: 24px;
+  justify-content: center;
+}
+.d-row:empty {
+  display: none;
+}
+.d-link {
+  font-weight: 600;
+  color: #136887;
+}
+.d-row button:hover {
+  color: #074f6d;
+  text-decoration: underline;
+}
+.d-footer {
+  text-align: center;
+  padding: 10px 0;
+}
+.d-actions {
+  margin-top: 15px;
+  justify-content: flex-end;
+  gap: 18px;
+}
+.d-primary {
+  background: #145e7c;
+  border-radius: 8px;
+  padding: 8px 14px;
+  color: #fff;
+  font-weight: 600;
+  font-size: 13px;
+}
+.d-primary:disabled {
+  opacity: 0.5;
+}
+.demo-edit {
+  margin: auto;
+  border: none;
+  border-radius: 14px;
+  width: min(420px, 94vw);
+  padding: 22px;
+  background: white;
+  color: inherit;
+}
+.demo-edit::backdrop {
+  background: #102f465c;
+}
+.demo-edit textarea {
+  width: 100%;
+  margin-top: 16px;
+  height: 100px;
+}
+.d-close,
+.d-mobile {
+  display: none;
+}
+.d-error {
+  color: #873d1d;
+  background: #fff7ee;
+  padding: 10px 20px;
+}
+@media (max-width: 760px) {
+  .demo {
+    padding: 0 10px;
+  }
+  .d-footer {
+    padding: 5px 0;
+  }
+  .d-brand {
+    width: 100%;
+    font-size: 18px;
+  }
+  .d-brand span {
+    padding: 5px;
+  }
+  .d-header {
+    padding: 10px 0;
+    gap: 7px;
+    justify-content: space-between;
+  }
+  .d-header label {
+    flex-direction: column;
+    align-items: start;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .d-header select {
+    max-width: 55vw;
+    font-size: 13px;
+    padding: 5px;
+  }
+  .d-toolbar {
+    gap: 8px;
+    padding: 10px 14px;
+  }
+  .d-toolbar h1 {
+    font-size: 15px;
+  }
+  .d-workspace {
+    grid-template-columns: 1fr;
+  }
+  .d-side {
+    display: none;
+  }
+  .show-history .d-side {
+    display: block;
+  }
+  .show-history .d-chat {
+    display: none;
+  }
+  .d-close {
+    display: block;
+    position: absolute;
+    top: 18px;
+    right: 16px;
+  }
+  .d-mobile {
+    display: block;
+  }
+  .d-note {
+    margin-bottom: 10px;
+  }
+}
+
+/* Use the panel's metadata line for review controls. Let them wrap when the
+   author name, translation or larger text would otherwise crowd the bubble. */
+.d-chat [data-slot='superchat-message'] > :has(> [data-slot='superchat-message-meta']) {
+  flex-flow: row wrap;
+  align-items: center;
+  column-gap: 8px;
+}
+.d-chat [data-slot='superchat-message-meta'] {
+  order: -2;
+}
+.d-chat [data-slot='superchat-message-footer'] {
+  order: -1;
+  max-width: 100%;
+}
+.d-chat [data-slot='superchat-message-footer']:has(> .own) {
+  order: -3;
+  margin-inline-start: auto;
+}
+.d-chat [data-slot='superchat-message']:has(.needs_review) [data-slot='superchat-bubble'] {
+  outline: 1px dashed #bd7b22;
+  outline-offset: 2px;
+}
+@media (max-width: 460px) {
+  .d-row {
+    gap: 3px;
+  }
+  .d-row .d-state {
+    padding-inline: 4px;
+    font-size: 11px;
+  }
+  .d-row .d-versions-label {
+    display: none;
+  }
+}
