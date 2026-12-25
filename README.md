@@ -30,3 +30,14 @@ See the [working example](examples/fastify/server.mjs), [compatibility and basel
 For an independent client, provide `identity.consumeLoginToken(ticket)`. Atomically consume a short-lived single-use ticket created by your host and return the verified application session. The package then offers [Matrix token login](https://spec.matrix.org/v1.20/client-server-api/#token-based-login). An app session, one-use ticket and device bearer token have distinct purposes. Do not send an app cookie as a Matrix access token.
 
 Each exchange creates a fresh device and a one-hour token. The store keeps a digest of the token as the lookup key. Logout invalidates just that device. `identity.isActive(id)` must reflect the host's current account status. On account disablement, block login first and call `await chat.revokeUser(id)` before re-enabling access. For permanent deletion use `await chat.revokeUser(id, { retire: true })` and retain the tombstone. Never recycle local IDs. Use separate storage namespaces per installation.
+
+## Try a private room
+
+See [the Fastify and MIE ChimeraDB mount](examples/fastify/chimera.mjs) and [storage configuration](docs/storage.md). The host supplies a dedicated database. Pass an optional `identity.authorize(localId, { method, path })` callback to constrain local-room access further. Paths contain decoded segments after `/_matrix/client/v3/`. Deny the room's `GET rooms/{id}/messages` path to hide it in sync and joined-room lists too. Membership checks still apply.
+
+1. Exchange two authenticated sessions for device credentials. Use `Authorization: Bearer <access_token>` for each client's requests and `Content-Type: application/json` for writes.
+2. As Alice, POST `/_matrix/client/v3/createRoom` with `{"invite":["@sam:hospital.example.org"]}`. Sam can see the invitation through GET `/_matrix/client/v3/sync`. Only joined members can read shared history.
+3. As Sam, POST `/_matrix/client/v3/join/{roomId}` with `{}`, then PUT `/_matrix/client/v3/rooms/{roomId}/send/m.room.message/txn-1` with `{"msgtype":"m.text","body":"Yes"}`. Encode each path parameter separately. Reuse the transaction ID only to retry the same send.
+4. As Alice, resume sync with `?since={next_batch}&timeout=10000`. Save the new cursor after applying the complete batch. Use the timeline's `prev_batch` with `/rooms/{roomId}/messages?dir=b&from={prev_batch}` for earlier events.
+
+This pilot stores all rooms for one server name in one bounded document, separate from device and account records. Each write commits events, state changes and deduplication keys together. At 8 MiB of room data new writes fail. Size limits, polling, shared history and cleanup of expired session records make this suitable only for small synthetic pilots.

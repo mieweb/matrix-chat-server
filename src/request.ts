@@ -5,7 +5,10 @@ export async function payload(request: Request): Promise<Record<string, unknown>
   if (!request.body) return {}
   const chunks: Uint8Array[] = []
   let length = 0
-  for await (const chunk of request.body as unknown as AsyncIterable<Uint8Array>) {
+  const reader = request.body.getReader()
+  while (true) {
+    const { done, value: chunk } = await reader.read()
+    if (done) break
     length += chunk.length
     if (length > 65536) throw new MatrixError(413, 'M_TOO_LARGE', 'Body exceeds 64 KiB')
     chunks.push(chunk)
