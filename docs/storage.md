@@ -40,7 +40,7 @@ const storage = createDocumentStorage(rows)
 
 The document adapter returns `false` for a duplicate first insert or a
 concurrent change to the same record. An explicit ChimeraDB rollback on
-its internal `oplog_clock` table is retried up to four times with the same
+its internal `oplog_clock` table is retried up to eight times with staggered delays and the same
 version check. Other database errors omit driver text, which can contain
 credentials, SQL or room data.
 

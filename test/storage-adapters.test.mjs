@@ -65,6 +65,20 @@ test('ChimeraDB clock abort retries the same guard and recognizes a row conflict
   ])
 })
 
+test('a sustained ChimeraDB clock conflict retries the same conditional insert', async () => {
+  const attempts = []
+  const store = createDocumentStorage({
+    collectionName: 'state',
+    async insertOne(row) {
+      attempts.push(row)
+      if (attempts.length <= 5) throw abort('oplog_clock')
+      return { acknowledged: true }
+    },
+  })
+  assert.equal(await store.compareAndSwap('session', 0, 'device'), true)
+  assert.deepEqual(attempts, Array(6).fill({ _id: 'session', version: 1, data: 'device' }))
+})
+
 test('document failures omit SQL, bound clock retries and never retry an uncertain write', async () => {
   let attempts = 0
   const store = createDocumentStorage({
@@ -85,11 +99,11 @@ test('document failures omit SQL, bound clock retries and never retry an uncerta
   await assert.rejects(store.compareAndSwap('one', 0, 'x'), {
     message: 'Matrix storage write failed',
   })
-  assert.equal(attempts, 5)
+  assert.equal(attempts, 9)
   await assert.rejects(store.compareAndSwap('one', 1, 'x'), {
     message: 'Matrix storage write failed',
   })
-  assert.equal(attempts, 6)
+  assert.equal(attempts, 10)
 })
 
 for (const [name, variable] of [
