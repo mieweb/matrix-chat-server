@@ -22,7 +22,8 @@ cp -R "$1" "$work/bundle"
 mkdir -p "$work/examples/"{superchat,public-lab/meteor,replay}
 cp examples/superchat/fixtures.mjs "$work/examples/superchat/"
 cp examples/replay/archive.mjs "$work/examples/replay/"
-cp examples/public-lab/{archive,bridge,lab,hosts,edge,parity-verify}.mjs "$work/examples/public-lab/"
+cp examples/public-lab/{archive,bridge,engines,lab,hosts,edge,matrix,federated-rooms,parity-verify}.mjs "$work/examples/public-lab/"
+cp -R examples/public-lab/synapse "$work/examples/public-lab/"
 cp examples/public-lab/meteor/start.cjs "$work/examples/public-lab/meteor/"
 cp examples/public-lab/deploy/*.service examples/public-lab/deploy/activate.sh "$work/"
 node --input-type=module - "$work" <<'JS'
