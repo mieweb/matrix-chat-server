@@ -1,0 +1,8 @@
+hono client identity and federation TLS verified
+fastify client identity and federation TLS verified
+meteor client identity and federation TLS verified
+A local-only room refused an approved peer’s invite, join and history read.
+Application services cannot use admin endpoints or impersonate users outside the namespace.
+Unsigned and unapproved federation requests cannot join or retrieve an event.
+Reversed and duplicate history produced an identical SuperChat projection.
+Three independent peers converged after an offline edit, reconfirmation and duplicate transaction. Signing identity, membership, event IDs, times and review status matched.
