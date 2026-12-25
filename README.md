@@ -2,6 +2,8 @@
 
 Run a local Matrix client API on an application's existing HTTP listener. The host owns accounts and the call that exchanges an authenticated session for a device token. The package is an unpublished TypeScript pilot. Use synthetic accounts and conversations only.
 
+For local rooms, `createMatrixServer` uses the host's storage and leaves federation disabled. For federated rooms, the [public lab](examples/public-lab/README.md) uses `@mieweb/matrix-chat-server/application-service` to act as synthetic users on three separately installed Synapse homeservers. Synapse handles the Matrix server-to-server protocol.
+
 ## Run the Fastify example
 
 With Node 24, run `npm ci`, `npm run check` and `npm run example`. Visit [the original health route](http://127.0.0.1:3000/health) and [the version endpoint](http://127.0.0.1:3000/_matrix/client/versions). The example binds to loopback and prints the verified Matrix user ID. It keeps the token private.
@@ -78,4 +80,6 @@ For an installation in a separate app, run `npm pack` here and run `npm install 
 
 ## Public reviewer demo
 
-[Open the Matrix lab](https://superchat-lab.os.mieweb.org/matrix/) with synthetic conversations. Each visitor can share a room between Hono, Fastify and Meteor. See [how to try all three backends](examples/public-lab/README.md). The demo uses a private bridge on one guest. Matrix federation remains disabled.
+[Open the Matrix lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. In **Chat tools**, invite a second browser to play a different role on Hono, Fastify or Meteor. The three Synapse homeservers federate with each other on one guest. Each keeps room history in its own SQLite database. Hono's SQLite, Fastify's MIE ChimeraDB and Meteor's MongoDB cache the workspace directory.
+
+Anyone with a link can play any role in that workspace. Matrix links expire after 24 hours. Expiry does **not** purge the underlying data. For comparison, [try the private bridge](https://superchat-lab.os.mieweb.org/matrix/?transport=bridge) with fresh samples. Existing bridge links reopen in that mode while their slots remain available. See [how to compare the backends](examples/public-lab/README.md).

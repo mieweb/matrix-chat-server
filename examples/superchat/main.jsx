@@ -2,11 +2,29 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Check, History, MessagesSquare, Pencil, Trash2, X, RotateCcw } from 'lucide-react'
 import { SuperChat } from '@panel'
-import { CopyLink, guestFor, HostPicker, Tools } from './tools.jsx'
-import { connect, draftContext, openLab } from './client.mjs'
+import { CopyLink, guestFor, HostPicker, Tools, TransportLink } from './tools.jsx'
+import { connect, draftContext, labPath, openLab } from './client.mjs'
 
-const lab = await openLab().catch(() => null)
-const { rooms, serverName, space, database } = lab ?? {}
+const root = createRoot(document.getElementById('root'))
+if (location.pathname.startsWith('/matrix')) {
+  root.render(
+    <main className="demo d-missing d-loading" role="status">
+      <div className="d-brand">
+        <span>
+          <MessagesSquare size={21} />
+        </span>
+        SuperChat
+      </div>
+      <h1>{location.hash ? 'Opening your shared chat…' : 'Preparing sample chats…'}</h1>
+      <div className="d-progress" aria-hidden="true" />
+      <p>Connecting to the lab can take a few seconds.</p>
+    </main>,
+  )
+}
+const requestedTransport =
+  new URLSearchParams(location.search).get('transport') === 'bridge' ? 'bridge' : 'matrix'
+const lab = await openLab(requestedTransport).catch(() => null)
+const { rooms, serverName, space, transport = requestedTransport } = lab ?? {}
 const fragment = space ? '#' + space + '/' : '#'
 const roleKey = space ? 'demo-actor-' + space : 'demo-actor'
 const currentRoom = () => rooms.find((r) => fragment + r.id === location.hash)
@@ -151,7 +169,7 @@ function Conversation({ room, actor }) {
   const [error, setError] = useState('')
   const draft = useRef(null)
   const sending = useRef(null)
-  const people = room.people.map((p) => ({ ...p, id: mxid(p.id), kind: 'human' }))
+  const people = room.people.map((p) => ({ ...p, id: p.mxid ?? mxid(p.id), kind: 'human' }))
   const name = (id) => people.find((p) => p.id === id)?.name ?? id
 
   useEffect(() => {
@@ -356,7 +374,7 @@ function Conversation({ room, actor }) {
 
 function freshSamples() {
   // Preserve the previous workspace in browser history for the original link.
-  history.pushState(null, '', '/matrix/')
+  history.pushState(null, '', labPath(transport))
   location.reload()
 }
 
@@ -396,7 +414,7 @@ function App() {
   }, [])
   useEffect(() => {
     // Consume an invitation once. Later reloads keep this tab's selected role.
-    history.replaceState(null, '', (space ? '/matrix/' : '') + fragment + room.id)
+    history.replaceState(null, '', (space ? labPath(transport) : '') + fragment + room.id)
     sessionStorage.setItem(roleKey, actor)
   }, [room.id, actor])
   return (
@@ -406,7 +424,10 @@ function App() {
           <span>
             <MessagesSquare size={21} />
           </span>
-          SuperChat <small>{space ? 'Matrix · ' + database : 'Matrix'}</small>
+          SuperChat{' '}
+          <small>
+            {!space ? 'Matrix' : transport === 'bridge' ? 'Private bridge' : 'Matrix federation'}
+          </small>
         </div>
         <label>
           Scenario
@@ -427,7 +448,11 @@ function App() {
         </label>
         <label>
           Act as
-          <select value={actor} onChange={(e) => setActor(e.target.value)}>
+          <select
+            value={actor}
+            title={room.people.find((p) => p.id === actor)?.mxid}
+            onChange={(e) => setActor(e.target.value)}
+          >
             {room.people.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -460,7 +485,7 @@ function App() {
     </main>
   )
 }
-createRoot(document.getElementById('root')).render(
+root.render(
   lab ? (
     <App />
   ) : (
@@ -470,6 +495,7 @@ createRoot(document.getElementById('root')).render(
       <button className="d-primary" onClick={freshSamples}>
         Open fresh samples
       </button>
+      {location.pathname.startsWith('/matrix') && <TransportLink transport={transport} />}
       <a className="d-link" href="/">
         Back to lab
       </a>
