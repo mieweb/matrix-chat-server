@@ -31,3 +31,29 @@ The reference gateway orders writes, copies complete snapshots to its peers, kee
 Room version 12 fields describe the local test format. IDs are opaque local identifiers. No signed federation PDUs, end-to-end encryption, media, public rooms, room upgrades, client filters or server-to-server delivery are implemented. Use current room state rather than relying on historical membership queries.
 
 Treat `next_batch` as an opaque value. When host permissions change the set of hidden rooms, the next sync includes `org.mieweb.superchat.reset: true` and a fresh authorized snapshot. Clear the prior projection, fill gaps using history and deduplicate by event ID. This reset is a pilot extension. A revoked device receives an authentication error instead.
+
+## Tested host and client combinations
+
+| Host                                         | Storage       | Demonstrated                                                                                                            |
+| -------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| [Fastify 5](../examples/fastify/chimera.mjs) | MIE ChimeraDB | Host session, HTTP plugin, two-way text, persisted sync and export of all five samples                                  |
+| [Hono 5](hono.md)                            | SQLite        | Authenticated request context, in-process Web Requests, restart, duplicate send and import with the source host stopped |
+| [Meteor 3.6](../examples/meteor/README.md)   | MongoDB       | Packed installation, real Meteor Accounts login over DDP, HTTP history, logout and five round trips                     |
+
+All use one server package. The optional Fastify peer is only needed by Fastify hosts. The packed-consumer test compiles a Hono app without Fastify installed and then a Fastify app under strict TypeScript settings. The same room and storage suites exercise all three databases. The [recovery drill](operations.md) restores an earlier local format including pending delivery state on each engine.
+
+The [SuperChat example](../examples/superchat/README.md) uses two Chromium contexts and [Matrix JS SDK 45.4.0](client-interop.md). The SDK exchanged text with the panel. Strict version discovery and the SDK's continuous sync startup remain open. The pilot supports neither Element as a complete client nor communication between homeservers. The empty versions array and the 404 for standard push rules are intentional compatibility checks. Only isolated SDK calls are verified.
+
+## Release limits
+
+| Area             | Pilot behavior                                                                                                                                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Message security | Unencrypted text, synthetic data only. No end-to-end encryption, key exchange, device verification or key recovery. Terminate HTTPS at the host for any non-loopback use.                                        |
+| Account recovery | The host owns sign-in and recovery. After losing a device, revoke the account's device sessions and exchange a new authenticated host session.                                                                   |
+| Media            | File uploads, media downloads, thumbnails and attachments are unsupported.                                                                                                                                       |
+| Retention        | No automatic expiration, session cleanup or retention policy. The pilot enforces a combined 8 MiB limit for room history, transactions and notices. Redaction does not erase snapshots or other clients’ copies. |
+| Notifications    | Private sync notices and a host-driven outbox for reviews. Only a test delivery hook has been exercised. No APNs, FCM, Web Push, standard Matrix push rules or push gateway.                                     |
+| Federation       | Disabled. No server discovery, signing identity, trusted peers, remote room joins, state resolution or cross-server synchronization.                                                                             |
+| Distribution     | Unpublished, private npm package in a public source repository. Approval of source reuse, identity policy, release scope, security and rollback still belongs to the project owners.                             |
+
+Replaying a synthetic archive creates a new room and event history with new server timestamps. Real-time updates in the example require participants to use the same installation. No server exchanges events with another installation.

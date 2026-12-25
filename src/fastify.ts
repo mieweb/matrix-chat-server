@@ -1,7 +1,35 @@
-import type { FastifyPluginAsync } from 'fastify'
+// Keep the optional peer out of the root package's generated declarations.
+// Only the HTTP features used by the adapter belong in this contract.
+interface RouteRequest {
+  method: string
+  url: string
+  headers: { authorization?: string | undefined; 'content-type'?: string | undefined }
+  body: unknown
+}
+
+interface RouteReply {
+  raw: {
+    once(event: 'close', listener: () => void): unknown
+    off(event: 'close', listener: () => void): unknown
+  }
+  code(status: number): unknown
+  header(name: string, value: string): unknown
+  send(body: string): unknown
+}
+
+interface RouteHost {
+  route(options: {
+    method: ('GET' | 'POST' | 'PUT' | 'DELETE')[]
+    url: string
+    bodyLimit: number
+    handler(request: RouteRequest, reply: RouteReply): Promise<unknown>
+  }): unknown
+}
+
+export type FastifyPlugin = (app: RouteHost, options: Record<never, never>) => Promise<void>
 
 /** Mount on the host's existing listener. Only pass Matrix credentials downstream. */
-export function plugin(handle: (request: Request) => Promise<Response>): FastifyPluginAsync {
+export function plugin(handle: (request: Request) => Promise<Response>): FastifyPlugin {
   return async (app) => {
     app.route({
       method: ['GET', 'POST', 'PUT', 'DELETE'],

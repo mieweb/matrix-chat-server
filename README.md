@@ -61,3 +61,17 @@ The [Meteor example](examples/meteor/README.md) uses Meteor Accounts, a private 
 ## Try SuperChat
 
 [Run the local panel](examples/superchat/README.md) with a built UI checkout, then open the same room in two tabs as different people. The coffee scenario shows three earlier replies that need review and a fourth reply written after the edit. The mobile layout puts a single-tap action beside the timestamp. One action can reconfirm five replies together.
+
+## Review the pilot
+
+Use Node 24.18, npm, OpenSSL 3 and, for the disposable database tests, Docker. Run these commands in a clean checkout.
+
+```sh
+npm ci
+npm run check
+sh test/with-document-dbs.sh
+```
+
+The default check runs local package, SDK and SQLite tests. The Docker command exercises persistence, concurrent writes, sync and recovery on all three stores. The [archive checks](docs/hono.md#replay-the-five-ui-samples-across-installations), [Meteor smoke test](examples/meteor/README.md) and [two-browser demo](examples/superchat/README.md) have additional prerequisites.
+
+For an installation in a separate app, run `npm pack` here and run `npm install /absolute/path/to/the-generated.tgz` in the host. Keep your existing web framework and database driver. The [compatibility table](docs/compatibility.md#tested-host-and-client-combinations) lists verified operations and limitations. Read the [backup, upgrade and rollback procedure](docs/operations.md) before switching a test installation to a new build.

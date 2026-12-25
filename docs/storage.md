@@ -61,6 +61,5 @@ on a Linux CI runner with a local Docker daemon.
 
 To use existing test databases, set `MATRIX_MONGO_URI` and
 `MATRIX_CHIMERA_URI` to authenticated URIs naming dedicated test databases
-and run `npm test`. Each integration case writes one randomly named key to
-`matrix_storage_test` and removes it afterward. An unset URI skips that
+and run `npm test`. The storage tests remove their randomly named keys and the conversation, replay and recovery tests drop their own unique temporary collections. Use a database with test-only create and drop permissions. An unset URI skips that
 engine. SQLite and the simulated error cases always run.
