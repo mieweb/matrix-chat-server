@@ -29,8 +29,11 @@ node --input-type=module - "$work" <<'JS'
 import {readFileSync,writeFileSync} from 'node:fs'
 const {devDependencies:d}=JSON.parse(readFileSync('package.json'))
 const dependencies={'@mieweb/matrix-chat-server':'file:server.tgz',fastify:d.fastify,hono:d.hono,mongodb:d.mongodb}
-writeFileSync(process.argv[2]+'/package.json',JSON.stringify({name:'public-matrix-lab',type:'module',private:true,dependencies},null,2))
+writeFileSync(process.argv[2]+'/package.json',JSON.stringify({name:'public-matrix-lab',type:'commonjs',private:true,dependencies},null,2))
 JS
 (cd "$work"; npm install --package-lock-only --no-fund --ignore-scripts; npm audit --audit-level=high)
-COPYFILE_DISABLE=1 tar -C "$work" -czf "$2" .
+# Meteor's generated main.js is CommonJS. Every native ESM entry uses .mjs.
+args=()
+if [ "$(uname -s)" = Darwin ]; then args+=(--no-xattrs --no-mac-metadata); fi
+COPYFILE_DISABLE=1 tar "${args[@]}" -C "$work" -czf "$2" .
 shasum -a 256 "$2"
