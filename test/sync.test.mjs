@@ -73,6 +73,9 @@ async function conversation(t, open) {
   const first = await sam(send + 'a', { ...text('Yes ✅'), sender: '@alice:' + name })
   const second = await alice(send + 'b', text('غدًا?'))
   const since = 'sync?since=' + initial.next_batch
+  const endpoint = 'user/' + encodeURIComponent('@sam:' + name) + '/filter'
+  const filter = { room: { timeline: { limit: 2 } } }
+  const { filter_id } = await sam(endpoint, filter)
   const before = await sam(since)
   const events = before.rooms.join[id].timeline.events
   assert.deepEqual(
@@ -82,6 +85,8 @@ async function conversation(t, open) {
   assert.equal(events[0].sender, '@sam:' + name)
   assert.deepEqual((await sam('sync?since=' + before.next_batch)).rooms.join, {})
   await start()
+  assert.deepEqual(await sam(endpoint + '/' + filter_id), filter)
+  assert.deepEqual(await sam(since + '&filter=' + filter_id), before)
   assert.deepEqual(await sam(send + 'a', text('lost response retry')), first)
   assert.deepEqual(await sam(since), before)
   assert.deepEqual((await alice(path + '/messages?dir=f&limit=100')).chunk.slice(-2), events)
@@ -200,4 +205,99 @@ test('a restored room reloads missed edits and private notices without another w
   const repeat = await sam('sync?since=' + recovered.next_batch)
   assert.deepEqual(repeat.rooms.join, {})
   assert.deepEqual(repeat.account_data.events, [])
+})
+
+test('SDK startup reads only authenticated capabilities and the empty push ruleset', async (t) => {
+  let blocked = false
+  const { login, server } = await host(t, () => ({ storage: createMemoryStorage() }), {
+    authorize: () => !blocked,
+  })
+  const alice = await login('alice')
+  for (const path of ['capabilities', 'pushrules/']) {
+    const response = await server().handle(new Request('https://local/_matrix/client/v3/' + path))
+    assert.equal(response.status, 401)
+  }
+  const { capabilities } = await alice('capabilities')
+  assert.equal(capabilities['m.change_password'].enabled, false)
+  assert.deepEqual(capabilities['m.room_versions'], {
+    default: '12',
+    available: { 12: 'unstable' },
+  })
+  assert.deepEqual(await alice('pushrules/'), {
+    global: { override: [], content: [], room: [], sender: [], underride: [] },
+  })
+  await alice('pushrules/', {}, 404)
+  blocked = true
+  await alice('capabilities', undefined, 403)
+  await alice('pushrules/', undefined, 403)
+})
+
+test('saved SDK filters belong to one account and survive a host restart', async (t) => {
+  const storage = createMemoryStorage()
+  const { start, login } = await host(t, () => ({ storage }))
+  const [alice, sam] = await Promise.all(['alice', 'sam'].map(login))
+  const path = 'user/' + encodeURIComponent('@alice:' + name) + '/filter'
+  const { filter_id } = await alice(path, {})
+  assert.ok(filter_id && !filter_id.startsWith('{'))
+  assert.deepEqual(await alice(path, {}), { filter_id })
+  await start()
+  const secondDevice = await login('alice')
+  assert.deepEqual(await secondDevice(path + '/' + filter_id), {})
+  await secondDevice('sync?filter=' + filter_id)
+  await sam(path, {}, 403)
+  await sam(path + '/' + filter_id, undefined, 403)
+  await sam('user/@sam:' + name + '/filter/' + filter_id, undefined, 404)
+  await sam('sync?filter=' + filter_id, undefined, 400)
+  await alice(path + '/missing', undefined, 404)
+  await alice('sync?filter=missing', undefined, 400)
+})
+
+test('inline and saved limits retain state and a working pagination boundary', async (t) => {
+  const { login } = await host(t, () => ({ storage: createMemoryStorage() }))
+  const alice = await login('alice')
+  const { room_id: id } = await alice('createRoom', {})
+  const path = 'rooms/' + encodeURIComponent(id)
+  const send = path + '/send/m.room.message/'
+  const first = await alice(send + 'a', text('Hello'))
+  const second = await alice(send + 'b', text('World'))
+  const filter = { room: { timeline: { limit: 1 } } }
+  const { filter_id } = await alice('user/@alice:' + name + '/filter', filter)
+  const inline = encodeURIComponent(JSON.stringify(filter))
+  const result = await alice('sync?filter=' + inline)
+  assert.deepEqual(await alice('sync?filter=' + filter_id), result)
+  const { state, timeline } = result.rooms.join[id]
+  assert.ok(state.events.some((event) => event.type === 'm.room.member'))
+  assert.equal(timeline.limited, true)
+  assert.deepEqual(
+    timeline.events.map((event) => event.event_id),
+    [second.event_id],
+  )
+  const page = await alice(path + '/messages?dir=b&from=' + timeline.prev_batch + '&limit=1')
+  assert.equal(page.chunk[0].event_id, first.event_id)
+  await alice(send + 'c', text('Three'))
+  const last = await alice(send + 'd', text('Four'))
+  const update = await alice('sync?filter=' + filter_id + '&since=' + result.next_batch)
+  assert.deepEqual(
+    update.rooms.join[id].timeline.events.map((e) => e.event_id),
+    [last.event_id],
+  )
+  const empty = encodeURIComponent(JSON.stringify({ room: { timeline: { limit: 0 } } }))
+  assert.deepEqual((await alice('sync?filter=' + empty)).rooms.join[id].timeline.events, [])
+})
+
+test('unsupported or malformed filters cannot silently return the full timeline', async (t) => {
+  const { login } = await host(t, () => ({ storage: createMemoryStorage() }))
+  const alice = await login('alice')
+  for (const value of [
+    { event_fields: [] },
+    { room: null },
+    { room: { rooms: [] } },
+    { room: { timeline: { types: [] } } },
+    ...[-1, 1.5, 101, '8', null].map((limit) => ({ room: { timeline: { limit } } })),
+  ]) {
+    await alice('user/@alice:' + name + '/filter', value, 400)
+    await alice('sync?filter=' + encodeURIComponent(JSON.stringify(value)), undefined, 400)
+  }
+  await alice('sync?filter=%7Bbad', undefined, 400)
+  await alice('sync?filter=&filter=%7B%7D', undefined, 400)
 })
