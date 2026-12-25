@@ -1,0 +1,22 @@
+[Unit]
+Description=SuperChat Matrix Hono and Fastify previews
+After=network.target mariadb.service
+[Service]
+User=superchat
+Group=superchat
+WorkingDirectory=/opt/superchat-matrix/current
+EnvironmentFile=/etc/superchat-chimera.env
+EnvironmentFile=/etc/superchat-matrix.env
+Environment=MATRIX_LAB_SQLITE=/var/lib/superchat-matrix/lab.sqlite
+Environment=MATRIX_LAB_SAMPLES=/opt/superchat-matrix/current/samples.mjs
+ExecStart=/usr/bin/node examples/public-lab/hosts.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/superchat-matrix
+ProtectHome=yes
+UMask=0077
+[Install]
+WantedBy=multi-user.target

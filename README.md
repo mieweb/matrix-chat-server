@@ -75,3 +75,7 @@ sh test/with-document-dbs.sh
 The default check runs local package, SDK and SQLite tests. The Docker command exercises persistence, concurrent writes, sync and recovery on all three stores. The [archive checks](docs/hono.md#replay-the-five-ui-samples-across-installations), [Meteor smoke test](examples/meteor/README.md) and [two-browser demo](examples/superchat/README.md) have additional prerequisites.
 
 For an installation in a separate app, run `npm pack` here and run `npm install /absolute/path/to/the-generated.tgz` in the host. Keep your existing web framework and database driver. The [compatibility table](docs/compatibility.md#tested-host-and-client-combinations) lists verified operations and limitations. Read the [backup, upgrade and rollback procedure](docs/operations.md) before switching a test installation to a new build.
+
+## Public reviewer demo
+
+[Open the Matrix lab](https://superchat-lab.os.mieweb.org/matrix/) with synthetic conversations. Each visitor can share a room between Hono, Fastify and Meteor. See [how to try all three backends](examples/public-lab/README.md). The demo uses a private bridge on one guest. Matrix federation remains disabled.
