@@ -1,4 +1,5 @@
 import { MatrixError } from './errors.js'
+import { payload } from './request.js'
 import { plugin } from './fastify.js'
 import { sessions, type Identity } from './identity.js'
 import type { Storage } from './storage.js'
@@ -35,6 +36,15 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       const { pathname } = new URL(request.url)
       if (request.method === 'GET' && pathname === '/_matrix/client/versions')
         return json({ versions: [], unstable_features: {} })
+      if (pathname === '/_matrix/client/v3/login') {
+        if (request.method === 'GET')
+          return json({ flows: identity.consumeLoginToken ? [{ type: 'm.login.token' }] : [] })
+        if (request.method === 'POST') return json(await auth.login(await payload(request)))
+      }
+      if (request.method === 'POST' && pathname === '/_matrix/client/v3/logout') {
+        await auth.resolve(request.headers, true)
+        return json({})
+      }
       if (request.method === 'GET' && pathname === '/_matrix/client/v3/account/whoami')
         return json(await auth.resolve(request.headers))
       throw new MatrixError(404, 'M_UNRECOGNIZED', 'Unknown endpoint')
@@ -44,5 +54,10 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       return json({ errcode: 'M_UNKNOWN', error: 'Unable to process this request' }, 500)
     }
   }
-  return { handle, exchange: auth.exchange, fastify: () => plugin(handle) }
+  return {
+    handle,
+    revokeUser: auth.revokeUser,
+    exchange: auth.exchange,
+    fastify: () => plugin(handle),
+  }
 }
