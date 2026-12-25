@@ -1,10 +1,11 @@
-import { MatrixClient, Method } from 'matrix-js-sdk'
+import { MatrixClient, MemoryStore } from 'matrix-js-sdk'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { CONTEXT, RECONFIRM, projectTimeline } from '@mieweb/matrix-chat-server/revisions'
 import { start } from './server.mjs'
+import { silenceSdkLogs } from '../../test/sdk-logging.mjs'
 
 const { chromium, expect } = createRequire(join(process.env.MIEWEB_UI_PATH, 'package.json'))(
   '@playwright/test',
@@ -16,7 +17,8 @@ const app = await start({
   port: 0,
   authorize: (id, { path }) => !(id === 'sam' && path[0] === 'rooms' && path[1] === hidden),
 })
-const browser = await chromium.launch()
+const restoreLogs = silenceSdkLogs()
+let browser
 const origin = app.listeningOrigin
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const article = (page, i) => page.getByRole('article').nth(i)
@@ -32,6 +34,7 @@ async function change(page, text) {
 }
 
 try {
+  browser = await chromium.launch()
   if (output) await mkdir(output, { recursive: true })
   const pages = await Promise.all(
     [0, 1].map(() => browser.newPage({ viewport: { width: 1260, height: 900 } })),
@@ -192,39 +195,43 @@ try {
     await sam.request.post(origin + '/demo/session', { data: { actor: 'alice' } })
   ).json()
   const sdk = new MatrixClient({
-    logger: {
-      getChild() {
-        return this
-      },
-      trace() {},
-      debug() {},
-      info() {},
-      warn() {},
-      error() {},
-    },
+    store: new MemoryStore(),
     baseUrl: origin,
     userId: session.user_id,
     deviceId: session.device_id,
     accessToken: session.access_token,
   })
-  const { event_id } = await sdk.sendTextMessage(rooms[2].id, 'Should we still go to the store?')
-  const question = sam.getByRole('article').filter({ hasText: 'Should we still go to the store?' })
-  await expect(question).toContainText('Context unknown')
-  const sync = (since) =>
-    sdk.http.authedRequest(Method.Get, '/sync', since ? { since, timeout: 3000 } : {})
-  const initial = await sync()
-  assert.equal(initial.rooms.join[rooms[2].id].timeline.events.at(-1).event_id, event_id)
-  await composer.fill('Yes to the store.')
-  await button(sam, 'Send message').click()
-  const result = await sync(initial.next_batch)
-  const [answer] = result.rooms.join[rooms[2].id].timeline.events
-  assert.equal(answer.sender, '@sam:demo.test')
-  assert.equal(answer.content.body, 'Yes to the store.')
-  assert.equal(
-    (await sdk.fetchRoomEvent(rooms[2].id, answer.event_id)).content.body,
-    answer.content.body,
-  )
-  console.log('Unmodified Matrix SDK and SuperChat exchanged messages in both directions')
+  try {
+    await sdk.startClient()
+    const roomId = rooms[2].id
+    await expect.poll(() => sdk.getRoom(roomId)?.getMyMembership()).toBe('join')
+    const room = sdk.getRoom(roomId)
+    const subject = 'Should we still go to the store?'
+    const { event_id } = await sdk.sendTextMessage(roomId, subject)
+    const question = sam.getByRole('article').filter({ hasText: subject })
+    await expect(question).toContainText('Context unknown')
+    await expect.poll(() => room.findEventById(event_id)?.getContent().body).toBe(subject)
+    const reply = 'Yes to the store.'
+    await composer.fill(reply)
+    await button(sam, 'Send message').click()
+    const latest = () => room.getLiveTimeline().getEvents().at(-1)
+    await expect.poll(() => latest()?.getContent().body).toBe(reply)
+    const answer = latest()
+    assert.equal(answer.getSender(), '@sam:demo.test')
+    assert.equal((await sdk.fetchRoomEvent(roomId, answer.getId())).content.body, reply)
+    await expect(sam.getByRole('article').filter({ hasText: reply })).toBeVisible()
+    await sam
+      .locator('[data-slot="superchat-thread-viewport"] > div')
+      .first()
+      .evaluate((n) => (n.scrollTop = 0))
+    await expect(question).toBeInViewport()
+    await expect(sam.getByRole('article').filter({ hasText: reply })).toBeInViewport()
+    const history = await capture('panel-sdk', rooms[2])
+    assert.equal(history.at(-1).event_id, answer.getId())
+    console.log('SDK continuous sync and SuperChat exchanged text with matching event IDs')
+  } finally {
+    sdk.stopClient()
+  }
   assert.equal((await api(rooms[2], 'sam', 'POST', 'leave', {})).status(), 200)
   await expect(sam.getByText('Room unavailable')).toBeVisible()
   await expect(sam.getByRole('article')).toHaveCount(0)
@@ -233,6 +240,9 @@ try {
   if (output)
     await writeFile(join(output, 'panel-evidence.json'), JSON.stringify(evidence, null, 2) + '\n')
 } finally {
-  await browser.close()
+  await browser?.close()
+  // The final SDK long poll may still occupy a keep-alive connection.
+  app.server.closeAllConnections()
   await app.close()
+  restoreLogs()
 }
