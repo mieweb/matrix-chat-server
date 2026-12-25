@@ -1,0 +1,47 @@
+{
+  "name": "@mieweb/matrix-chat-server",
+  "version": "0.1.0-alpha.0",
+  "description": "Local Matrix client endpoints embedded in a host application",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mieweb/matrix-chat-server.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "docs"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build",
+    "example": "npm run build && node examples/fastify/server.mjs",
+    "check": "npm run typecheck && npm test"
+  },
+  "peerDependencies": {
+    "fastify": "^5.12.10"
+  },
+  "peerDependenciesMeta": {
+    "fastify": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "fastify": "5.12.10",
+    "typescript": "5.9.3",
+    "prettier": "3.7.4"
+  }
+}
