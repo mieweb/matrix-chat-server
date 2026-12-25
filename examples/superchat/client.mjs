@@ -11,22 +11,51 @@ export function draftContext(messages) {
   return root ? contextFor(messages, root.id) : []
 }
 
-export async function connect(roomId, actor, signal) {
-  const login = await fetch('/demo/session', {
+export async function openLab() {
+  if (!/^\/matrix\/?$/.test(location.pathname)) return (await fetch('/demo')).json()
+  const link = /^#([a-f0-9]{32})\/([^/]+)$/.exec(location.hash)
+  if (location.hash && !link) throw new Error('Invalid room link')
+  const response = await fetch('/matrix/api/open', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ actor }),
+    credentials: 'omit',
+    body: JSON.stringify(link ? { space: link[1] } : {}),
+  })
+  if (!response.ok) throw new Error('Workspace unavailable')
+  const data = await response.json()
+  if (
+    !/^[a-f0-9]{32}$/.test(data.space) ||
+    (link && (link[1] !== data.space || !data.rooms.some((room) => room.id === link[2])))
+  )
+    throw new Error('Unknown room')
+  return data
+}
+
+export async function connect(roomId, actor, signal, space) {
+  const login = await fetch(space ? '/matrix/api/session' : '/demo/session', {
+    credentials: 'omit',
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ actor, space }),
     signal,
   })
   if (!login.ok) throw new Error('Role unavailable')
   const { access_token, user_id } = await login.json()
   const room = 'rooms/' + encodeURIComponent(roomId)
   async function api(method, path, content) {
+    const body = JSON.stringify(content)
+    if (body && new TextEncoder().encode(body).length > 65536)
+      throw Object.assign(new Error('Message exceeds 64 KiB'), { status: 413 })
     const response = await fetch('/_matrix/client/v3/' + path, {
       method,
       signal,
-      headers: { authorization: 'Bearer ' + access_token, 'content-type': 'application/json' },
-      body: JSON.stringify(content),
+      credentials: 'omit',
+      headers: {
+        authorization: 'Bearer ' + access_token,
+        'content-type': 'application/json',
+        ...(space && { 'X-Lab-Id': space }),
+      },
+      body,
     })
     if (!response.ok)
       throw Object.assign(new Error('Matrix request failed'), { status: response.status })
@@ -113,4 +142,59 @@ export async function connect(roomId, actor, signal) {
       return api('PUT', room + '/redact/' + encodeURIComponent(id) + '/' + crypto.randomUUID(), {})
     },
   }
+}
+
+export async function archiveRequest(action, space, roomId, file, signal) {
+  const maxBytes = 1024 * 1024
+  const tooBig = 'Choose a smaller archive. The upload limit is 1 MiB including the JSON wrapper.'
+  let body = JSON.stringify({ space, roomId })
+  if (action === 'import') {
+    if (file.size > maxBytes) throw new Error(tooBig)
+    let archive
+    try {
+      archive = JSON.parse(await file.text())
+    } catch {
+      throw new Error('Could not read the file. Choose a valid JSON archive.')
+    }
+    if (archive?.schema !== 'superchat/v1') throw new Error('Choose a superchat/v1 JSON archive.')
+    body = JSON.stringify({ archive })
+    if (new TextEncoder().encode(body).length > maxBytes) throw new Error(tooBig)
+  }
+  const response = await fetch('/matrix/api/' + action, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    credentials: 'omit',
+    body,
+    signal,
+  })
+  if (response.status === 413) throw new Error(tooBig)
+  if (response.status === 404)
+    throw new Error('The room is unavailable or has expired. Open fresh samples to continue.')
+  if (!response.ok) {
+    if (response.status >= 500 || response.status === 429)
+      throw new Error('The lab is busy or a backend is unavailable. Please retry.')
+    throw new Error(
+      action === 'import'
+        ? 'The lab could not replay this archive. Check the participants, action order and revision references.'
+        : 'This history cannot be represented safely in superchat/v1. Redactions, unknown context or unsupported reply relationships can prevent export and comparison.',
+    )
+  }
+  const data = await response.json()
+  if (
+    action === 'compare' &&
+    (!Array.isArray(data.results) ||
+      data.results.length !== 3 ||
+      !['hono', 'fastify', 'meteor'].every((engine) =>
+        data.results.some((item) => item.engine === engine && typeof item.match === 'boolean'),
+      ))
+  )
+    throw new Error('The lab did not return results from all three backends. Compare again.')
+  if (
+    action === 'import' &&
+    (!/^[a-f0-9]{32}$/.test(data.space) || !data.rooms?.[0]?.people?.length)
+  )
+    throw new Error('Could not open the imported room.')
+  if (action === 'export' && data.schema !== 'superchat/v1')
+    throw new Error('The server did not return a portable chat archive.')
+  return data
 }

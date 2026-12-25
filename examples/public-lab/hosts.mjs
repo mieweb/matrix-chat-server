@@ -1,0 +1,76 @@
+import { DatabaseSync } from 'node:sqlite'
+import { createServer } from 'node:http'
+import { MongoClient } from 'mongodb'
+import { Hono } from 'hono'
+import Fastify from 'fastify'
+import { createSQLiteStorage } from '@mieweb/matrix-chat-server'
+import { createLab } from './lab.mjs'
+
+export async function startHosts({
+  sqlite,
+  chimera,
+  samples,
+  honoPort = 4191,
+  fastifyPort = 4192,
+}) {
+  const host = '127.0.0.1'
+  const hono = new Hono()
+  const serveHono = await createLab({
+    engine: 'hono',
+    storage: createSQLiteStorage(sqlite),
+    samples,
+  })
+  hono.all('*', (c) => serveHono(c.req.raw))
+  hono.onError(() => Response.json({ error: 'Unavailable' }, { status: 503 }))
+  const server = createServer(async (req, res) => {
+    const cancel = new AbortController()
+    res.once('close', () => cancel.abort())
+    try {
+      const response = await hono.request('http://local' + req.url, {
+        method: req.method,
+        headers: req.headers,
+        body: req.method === 'GET' ? undefined : req,
+        duplex: 'half',
+        signal: cancel.signal,
+      })
+      res.writeHead(response.status, Object.fromEntries(response.headers))
+      res.end(Buffer.from(await response.arrayBuffer()))
+    } catch {
+      res.writeHead(503).end()
+    }
+  })
+  const app = Fastify({ bodyLimit: 4 * 1024 * 1024 })
+  const serveFastify = await createLab({ engine: 'fastify', collection: chimera, samples })
+  app.all('/*', async (req, reply) => {
+    const cancel = new AbortController()
+    reply.raw.once('close', () => cancel.abort())
+    const response = await serveFastify(
+      new Request('http://local' + req.url, {
+        method: req.method,
+        headers: req.headers,
+        body: JSON.stringify(req.body),
+        signal: cancel.signal,
+      }),
+    )
+    reply.code(response.status).headers(Object.fromEntries(response.headers))
+    return reply.send(await response.text())
+  })
+  app.setErrorHandler((err, _, reply) =>
+    reply.code(err.statusCode ?? 503).send({ error: 'Unavailable' }),
+  )
+  await app.listen({ host, port: fastifyPort })
+  await new Promise((resolve, reject) =>
+    server.once('error', reject).listen(honoPort, host, resolve),
+  )
+  return { server, app }
+}
+
+if (import.meta.main) {
+  const client = await MongoClient.connect(process.env.SC_LAB_CHIMERA_URI, {
+    serverSelectionTimeoutMS: 5000,
+  })
+  await startHosts({
+    sqlite: new DatabaseSync(process.env.MATRIX_LAB_SQLITE),
+    chimera: client.db().collection('matrix_preview'),
+  })
+}

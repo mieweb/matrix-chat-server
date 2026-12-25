@@ -4,8 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, isAbsolute } from 'node:path'
 import Fastify from 'fastify'
 import { createMatrixServer, createMemoryStorage } from '@mieweb/matrix-chat-server'
-import { CONTEXT, contextFor } from '@mieweb/matrix-chat-server/revisions'
-import { replayArchive } from '../replay/archive.mjs'
+import { seedRooms, fixtureIdentity } from './fixtures.mjs'
 
 const ui = process.env.MIEWEB_UI_PATH
 if (!ui || !isAbsolute(ui))
@@ -13,9 +12,7 @@ if (!ui || !isAbsolute(ui))
 const requireUI = createRequire(join(ui, 'package.json'))
 const { build } = await import(pathToFileURL(requireUI.resolve('vite')))
 const { samples } = await import(pathToFileURL(join(ui, 'examples/superchat-lab/samples.mjs')))
-const [coffee, store, five] = samples
-const participants = [...coffee.participants, store.participants[0]]
-const known = (id) => participants.some((p) => p.id === id)
+const identity = fixtureIdentity(samples)
 const serverName = 'demo.test'
 
 export async function start({ port = Number(process.env.PORT ?? 4178), authorize } = {}) {
@@ -23,11 +20,10 @@ export async function start({ port = Number(process.env.PORT ?? 4178), authorize
     serverName,
     storage: createMemoryStorage(),
     federation: false,
-    identity: { authorize, authenticate: (id) => (known(id) ? { id } : null), isActive: known },
+    identity: { ...identity, authorize },
   })
   const app = Fastify()
   const host = '127.0.0.1'
-  const origin = 'http://' + host + ':' + port
   app.addHook('onRequest', async ({ headers }, reply) => {
     if (
       headers.host !== host + ':' + app.server.address().port ||
@@ -85,66 +81,12 @@ export async function start({ port = Number(process.env.PORT ?? 4178), authorize
 </head><body><div id="root"></div><script type="module" src="/panel.js"></script></body></html>`),
   )
 
-  const rooms = []
-  async function seed(archive) {
-    const result = await replayArchive(chat, archive)
-    rooms.push({ id: result.roomId, title: archive.title, people: archive.participants })
-    return result
-  }
-  async function fixture(actor, id, method, path, body) {
-    const device = await chat.exchange(actor)
-    const response = await chat.handle(
-      new Request(origin + '/_matrix/client/v3/rooms/' + encodeURIComponent(id) + '/' + path, {
-        method,
-        headers: {
-          authorization: 'Bearer ' + device.access_token,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      }),
-    )
-    if (!response.ok) throw new Error('Could not seed test room')
-  }
-  // Riley really joins after Alex edits the question.
-  const changed = await seed({
-    ...coffee,
-    participants: coffee.participants.slice(0, -1),
-    actions: coffee.actions.slice(0, -1),
-  })
-  const riley = coffee.participants.at(-1)
-  rooms[0].people = coffee.participants
-  await fixture('alex', changed.roomId, 'POST', 'invite', {
-    user_id: '@' + riley.id + ':' + serverName,
-  })
-  await fixture(riley.id, changed.roomId, 'POST', 'join', {})
-  const question = changed.messages[0].id
-  await fixture(riley.id, changed.roomId, 'PUT', 'send/m.room.message/late', {
-    msgtype: 'm.text',
-    body: coffee.actions.at(-1).command.text,
-    'm.relates_to': { 'm.in_reply_to': { event_id: question } },
-    [CONTEXT]: contextFor(changed.messages, question),
-  })
-  await seed({
-    ...five,
-    participants: [...five.participants, coffee.participants.find((p) => p.id === 'jordan')],
-  })
-  await seed(store)
-  const standard = await seed({
-    ...store,
-    title: 'Unknown context',
-    actions: store.actions.slice(0, 1),
-  })
-  await fixture('sam', standard.roomId, 'PUT', 'send/m.room.message/ordinary', {
-    msgtype: 'm.text',
-    body: 'Yes',
-    'm.relates_to': { 'm.in_reply_to': { event_id: standard.messages[0].id } },
-  })
-  await seed({ ...coffee, title: 'Offline reply', actions: coffee.actions.slice(0, 1) })
+  const rooms = await seedRooms(chat, serverName, samples)
 
   // Synthetic role switching is confined to this process. Never expose this as a login service.
   app.get('/demo', async () => ({ rooms, serverName }))
   app.post('/demo/session', async (req, reply) => {
-    if (!known(req.body?.actor)) return reply.code(403).send({})
+    if (!identity.isActive(req.body?.actor)) return reply.code(403).send({})
     return chat.exchange(req.body.actor)
   })
   await app.listen({ host, port })
