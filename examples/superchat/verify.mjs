@@ -12,13 +12,13 @@ const { chromium, expect } = createRequire(join(process.env.MIEWEB_UI_PATH, 'pac
 )
 const output = process.argv[2]
 const evidence = {}
-const restoreLogs = silenceSdkLogs()
 let hidden
 const app = await start({
   port: 0,
   authorize: (id, { path }) => !(id === 'sam' && path[0] === 'rooms' && path[1] === hidden),
 })
-const browser = await chromium.launch()
+const restoreLogs = silenceSdkLogs()
+let browser
 const origin = app.listeningOrigin
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const article = (page, i) => page.getByRole('article').nth(i)
@@ -34,6 +34,7 @@ async function change(page, text) {
 }
 
 try {
+  browser = await chromium.launch()
   if (output) await mkdir(output, { recursive: true })
   const pages = await Promise.all(
     [0, 1].map(() => browser.newPage({ viewport: { width: 1260, height: 900 } })),
@@ -239,7 +240,7 @@ try {
   if (output)
     await writeFile(join(output, 'panel-evidence.json'), JSON.stringify(evidence, null, 2) + '\n')
 } finally {
-  await browser.close()
+  await browser?.close()
   // The final SDK long poll may still occupy a keep-alive connection.
   app.server.closeAllConnections()
   await app.close()

@@ -89,7 +89,10 @@ async function sync(
       }
     }
     if (status === 'leave' && changes(member) && since !== null)
-      leave[room.id] = { timeline: { events: [member], limited: false } }
+      leave[room.id] =
+        limit === 0
+          ? { state: { events: [member] }, timeline: { events: [], limited: true } }
+          : { timeline: { events: [member], limited: false } }
     if (status !== 'join') continue
     const full = changes(member) || query.get('full_state') === 'true'
     const events = full ? room.events : room.events.filter(changes)

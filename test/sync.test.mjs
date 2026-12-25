@@ -106,6 +106,10 @@ async function conversation(t, open) {
   const removed = await sam(since)
   assert.equal(removed.rooms.leave[id].timeline.events.length, 1)
   assert.ok(!JSON.stringify(removed).includes('private'))
+  const zero = encodeURIComponent(JSON.stringify({ room: { timeline: { limit: 0 } } }))
+  const left = (await sam(since + '&filter=' + zero)).rooms.leave[id]
+  assert.deepEqual(left.timeline, { events: [], limited: true })
+  assert.deepEqual(left.state.events, removed.rooms.leave[id].timeline.events)
   await sam(path + '/messages?dir=b', undefined, 403)
 }
 
