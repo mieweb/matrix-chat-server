@@ -55,18 +55,22 @@ export function sessions<S>(serverName: string, identity: Identity<S>, storage: 
   }
   async function exchange(session: S) {
     const account = await identity.authenticate(session)
-    if (!account || !(await identity.isActive(account.id))) throw invalid()
+    if (!account) throw invalid()
+    const issuedGeneration = await generation(account.id)
+    if (!(await identity.isActive(account.id))) throw invalid()
     const user_id = localUserId(account.id, serverName)
     const access_token = randomBytes(32).toString('base64url')
     const device_id = randomBytes(16).toString('hex')
     const expires_in_ms = 3_600_000
     const data: Device = {
-      generation: await generation(account.id),
+      generation: issuedGeneration,
       id: account.id,
       device: device_id,
       expires: Date.now() + expires_in_ms,
     }
     if (!(await storage.compareAndSwap(key(access_token), 0, JSON.stringify(data)))) throw invalid()
+    // A revocation during host validation must invalidate this exchange too.
+    if (issuedGeneration !== (await generation(account.id))) throw invalid()
     return { user_id, access_token, device_id, expires_in_ms }
   }
 

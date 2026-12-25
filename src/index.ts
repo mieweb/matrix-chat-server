@@ -1,3 +1,6 @@
+import type { PushHook } from './notifications.js'
+export type { PushHook, ReviewNotice } from './notifications.js'
+export type { RoomEvent, Content } from './model.js'
 import { MatrixError } from './errors.js'
 import { timeline } from './timeline.js'
 import { payload } from './request.js'
@@ -13,6 +16,7 @@ export interface Options<Session> {
   identity: Identity<Session>
   storage: Storage
   federation?: false
+  push?: PushHook
 }
 
 const json = (data: unknown, status = 200) =>
@@ -50,7 +54,7 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       }
       if (request.method === 'GET' && pathname === '/_matrix/client/v3/account/whoami')
         return json(await auth.resolve(request.headers))
-      if (pathname.startsWith('/_matrix/client/v3/')) return json(await rooms(request, url))
+      if (pathname.startsWith('/_matrix/client/v3/')) return json(await rooms.route(request, url))
       throw new MatrixError(404, 'M_UNRECOGNIZED', 'Unknown endpoint')
     } catch (error) {
       if (error instanceof MatrixError)
@@ -60,6 +64,7 @@ export function createMatrixServer<Session>(options: Options<Session>) {
   }
   return {
     handle,
+    deliverPending: rooms.deliverPending,
     revokeUser: auth.revokeUser,
     exchange: auth.exchange,
     fastify: () => plugin(handle),
