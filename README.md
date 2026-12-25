@@ -45,3 +45,7 @@ This pilot stores all rooms for one server name in one bounded document, separat
 ## Preserve reply context
 
 Import the browser-safe helpers from `@mieweb/matrix-chat-server/revisions`. Capture the event IDs visible at the start of composition. Use the exact reviewed versions on confirmation, including bulk actions. See [SuperChat event semantics](docs/superchat-events.md) and the [synthetic import and export example](examples/replay/README.md).
+
+## Check an independent Matrix client
+
+Use Node 24.5 or later and OpenSSL 3 for the [HTTPS interoperability test](docs/client-interop.md). The unmodified Matrix JavaScript SDK can exchange messages and resume a device with its saved cursor. Strict discovery, background sync with the full SDK and Element remain outside the demonstrated scope.
