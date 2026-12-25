@@ -80,7 +80,6 @@ export function federation(config, engine, storage) {
           preset: 'private_chat',
           room_version: '11',
           name: title,
-          invite: observers.map((u) => u.userId),
           initial_state: [{ type: metadata, state_key: '', content: info }],
         },
       })
@@ -90,36 +89,48 @@ export function federation(config, engine, storage) {
       // successful remote join can precede the other peers learning its route.
       // Inviting from a single origin keeps the subsequent joins on one graph.
       const readers = [local, ...observers]
-      const participantsHere = people.filter((p) => p.id !== late).map((p) => users.get(p.id))
-      async function waitForMembers(peers, members) {
+      const actors = people.map((p) => users.get(p.id))
+      const early = actors.filter((u) => u !== users.get(late))
+      async function waitForMembers(peers, members, membership) {
         await Promise.all(
           peers.map(async (peer) => {
             const deadline = Date.now() + convergenceTimeout
             while (Date.now() < deadline) {
-              const { joined } = await peer.request('GET', ['rooms', id, 'joined_members'])
-              if (members.every((m) => Object.hasOwn(joined, m.userId))) return
+              const { chunk } = await peer.request('GET', ['rooms', id, 'members'], {
+                query: { membership },
+              })
+              const seen = new Set(chunk.map((event) => event.state_key))
+              if (members.every((m) => seen.has(m.userId))) return
               await delay(180)
             }
             throw new Error('Matrix membership did not converge')
           }),
         )
       }
-      for (const [index, observer] of observers.entries()) {
-        await join(observer)
-        const connected = readers.slice(0, index + 2)
-        await waitForMembers(connected, connected)
+      // An invite to a local user can return before another server sees it.
+      // Without this barrier the third peer can reject the subsequent join.
+      async function invite(peers, members) {
+        for (const user of members)
+          await local.request('POST', ['rooms', id, 'invite'], { body: { user_id: user.userId } })
+        await waitForMembers(peers, members, 'invite')
       }
-      for (const { mxid } of people)
-        await local.request('POST', ['rooms', id, 'invite'], { body: { user_id: mxid } })
-      await Promise.all(participantsHere.map(join))
-      await waitForMembers(readers, participantsHere)
+      const connected = [local]
+      for (const observer of observers) {
+        await invite(connected, [observer])
+        await join(observer)
+        connected.push(observer)
+        await waitForMembers(connected, connected, 'join')
+      }
+      await invite(readers, actors)
+      await Promise.all(early.map(join))
+      await waitForMembers(readers, early, 'join')
       const versions = new Map()
       let previous
       for (const [i, { actorId, command }] of actions.entries()) {
         const sender = users.get(actorId)
         if (actorId === late) {
           await join(sender)
-          await waitForMembers(readers, [sender])
+          await waitForMembers(readers, [sender], 'join')
         }
         if (previous && previous.host !== home(actorId))
           await waitForEvent(sender, id, previous.event)
@@ -142,9 +153,9 @@ export function federation(config, engine, storage) {
     }
     // Bound simultaneous invitations and remote joins on a cold homeserver.
     const rooms = []
-    for (let i = 0; i < spaces.length; i += 3) {
+    for (let i = 0; i < spaces.length; i += 4) {
       rooms.push(
-        ...(await Promise.all(spaces.slice(i, i + 3).map((sample, j) => provision(sample, i + j)))),
+        ...(await Promise.all(spaces.slice(i, i + 4).map((sample, j) => provision(sample, i + j)))),
       )
     }
     await save(space, rooms)

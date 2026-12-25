@@ -1,6 +1,6 @@
 # Public SuperChat Matrix lab
 
-Open [the lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. New workspaces use **Matrix federation** by default. Allow a few seconds for the three homeservers to join the sample rooms. The original lab stays at the root of each address.
+Open [the lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. New workspaces use **Matrix federation** by default. A fresh set of rooms can take tens of seconds to prepare. Reopening a shared room skips setup. The original lab stays at the root of each address.
 
 | Start on                                                   | Application database | Matrix room storage               |
 | ---------------------------------------------------------- | -------------------- | --------------------------------- |
@@ -21,6 +21,8 @@ Open [the lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. 
 Each application caches the workspace directory in its application database. It can rebuild the directory from Matrix membership and room state. The [three Synapse homeservers](synapse/README.md) exchange signed events over private TLS connections on one guest. They accept federation only from each other. The public gateway exposes a limited set of demo operations, strips cookies and keeps Synapse and application-service credentials private.
 
 The selected app reads history and sync updates through a local Matrix observer. Each role writes through its own homeserver using the package's server-side application-service client. For example, Sam keeps a Meteor Matrix ID even when reading the room through Hono. An edit travels from the author's homeserver to the other peers. The panel refreshes the room and computes which replies need review. The [embedded server](../../README.md) remains a separate option for local rooms with host-managed accounts.
+
+The deployed services set `MATRIX_LAB_PREPARE_SAMPLES=1`. Each app prepares one unclaimed workspace in advance and replaces it after use. A visitor gets a unique set of sample rooms. The app discards unclaimed samples more than one hour old, so a new link has at least 23 hours remaining. Imports always create separate rooms. Requests are queued per application, with up to four admitted at once. If the lab is busy, reopen an existing link or retry after a moment.
 
 **Matrix links expire 24 hours after creation. Expiration does not purge room history, accounts or cached data.** The browser receives a room-scoped, in-memory lab session valid for up to an hour. Reload a valid invitation to start a new session after a restart or expiry. The lab checks each room against a 500-event and 512 KiB budget before accepting a write.
 

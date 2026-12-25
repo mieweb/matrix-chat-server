@@ -4,6 +4,7 @@ import { RECONFIRM, validReconfirmation } from '@mieweb/matrix-chat-server/revis
 import { validateArchive } from '../replay/archive.mjs'
 import { archiveEvents } from './archive.mjs'
 import { names, engines, maxSize } from './engines.mjs'
+import { workspaceSource } from './workspaces.mjs'
 import { federation } from './federated-rooms.mjs'
 
 const message = 'm.room.message'
@@ -74,6 +75,10 @@ async function sync(reader, id, query, signal) {
 export function matrixLab({ engine, storage, samples, config }) {
   const { create, open, actor, reader, hosts, serverName } = federation(config, engine, storage)
   const sessions = new Map()
+  const takeWorkspace = workspaceSource(
+    (archive) => create(samples, archive),
+    process.env.MATRIX_LAB_PREPARE_SAMPLES === '1',
+  )
   let provisioning = 0
 
   async function joined(view, id, user, signal) {
@@ -93,10 +98,10 @@ export function matrixLab({ engine, storage, samples, config }) {
           return refuse(400)
         }
       }
-      if (provisioning >= 2) return refuse(429)
+      if (provisioning >= 4) return refuse(429)
       provisioning++
       try {
-        workspace = await create(samples, archive)
+        workspace = await takeWorkspace(archive)
       } finally {
         provisioning--
       }
