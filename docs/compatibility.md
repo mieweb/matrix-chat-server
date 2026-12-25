@@ -2,16 +2,18 @@
 
 The design targets the [Matrix v1.20 client API](https://spec.matrix.org/v1.20/client-server-api/) and considers [room version 12](https://spec.matrix.org/v1.20/rooms/v12/) for future federation. These are targets only. An empty version list deliberately claims no complete spec version.
 
-| Endpoint                                          | Pilot status                                                                                | Test                                                                |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| GET /\_matrix/client/versions                     | Partial discovery, empty versions                                                           | Packed Fastify fixture                                              |
-| GET /\_matrix/client/v3/account/whoami            | Verified with a host-issued token, missing token and invalid token                          | Packed Fastify fixture                                              |
-| GET, POST login and POST logout                   | Optional one-use host ticket, one device per login                                          | Identity tests                                                      |
-| POST createRoom, invite, join, leave, kick        | Local invite-only, creator manages membership                                               | Room tests                                                          |
-| PUT send, redact                                  | Text, replacements and redactions with transaction deduplication                            | Room and restart tests                                              |
-| GET joined_rooms, messages, members, event, state | Current members, shared history, numeric pagination, no historical membership query         | Room tests                                                          |
-| GET sync                                          | Initial and incremental timelines, 100-event cap, membership transitions, maximum 30 s poll | Sync tests                                                          |
-| Server-server API                                 | Disabled                                                                                    | No listener, outbound connection or federation route in the fixture |
+| Endpoint                                                       | Pilot status                                                                                | Test                                                                |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| GET /\_matrix/client/versions                                  | Partial discovery, empty versions                                                           | Packed Fastify fixture                                              |
+| GET /\_matrix/client/v3/account/whoami                         | Verified with a host-issued token, missing token and invalid token                          | Packed Fastify fixture                                              |
+| GET, POST login and POST logout                                | Optional one-use host ticket, one device per login                                          | Identity tests                                                      |
+| POST createRoom, invite, join, leave, kick                     | Local invite-only, creator manages membership                                               | Room tests                                                          |
+| PUT send, redact                                               | Text, replacements and redactions with transaction deduplication                            | Room and restart tests                                              |
+| GET joined_rooms, messages, members, event, state              | Current members, shared history, numeric pagination, no historical membership query         | Room tests                                                          |
+| GET capabilities and pushrules/                                | Local room format, host-managed accounts, read-only empty global ruleset                    | SDK startup and sync tests                                          |
+| POST user/{userId}/filter, GET user/{userId}/filter/{filterId} | Account-scoped empty or timeline-limit filters, persisted across restart                    | SDK and three-store sync tests                                      |
+| GET sync                                                       | Initial and incremental timelines, 100-event cap, membership transitions, maximum 30 s poll | Sync tests                                                          |
+| Server-server API                                              | Disabled                                                                                    | No listener, outbound connection or federation route in the fixture |
 
 Run `npm ci` and `npm run check`. The [package test](../test/pack.test.mjs) installs an npm tarball and Fastify in an isolated temporary directory. The application retains its original health route.
 
@@ -28,7 +30,7 @@ The server passed 21 tests. The lab passed 23 and skipped nine database cases. I
 
 The reference gateway orders writes, copies complete snapshots to its peers, keeps an archive in SQLite and wakes connected viewers. Each embedded installation must own its sessions, events, access decisions and reconnect positions. Future federation will require authenticated event exchange and independent room state resolution. Copying snapshots between databases does not establish federation.
 
-Room version 12 fields describe the local test format. IDs are opaque local identifiers. No signed federation PDUs, end-to-end encryption, media, public rooms, room upgrades, client filters or server-to-server delivery are implemented. Use current room state rather than relying on historical membership queries.
+Room version 12 fields describe the local test format. IDs are opaque local identifiers. No signed federation PDUs, end-to-end encryption, media, public rooms, room upgrades, general event filtering or server-to-server delivery are implemented. Use current room state rather than relying on historical membership queries.
 
 Treat `next_batch` as an opaque value. When host permissions change the set of hidden rooms, the next sync includes `org.mieweb.superchat.reset: true` and a fresh authorized snapshot. Clear the prior projection, fill gaps using history and deduplicate by event ID. This reset is a pilot extension. A revoked device receives an authentication error instead.
 
@@ -42,7 +44,7 @@ Treat `next_batch` as an opaque value. When host permissions change the set of h
 
 All use one server package. The optional Fastify peer is only needed by Fastify hosts. The packed-consumer test compiles a Hono app without Fastify installed and then a Fastify app under strict TypeScript settings. The same room and storage suites exercise all three databases. The [recovery drill](operations.md) restores an earlier local format including pending delivery state on each engine.
 
-The [SuperChat example](../examples/superchat/README.md) uses two Chromium contexts and [Matrix JS SDK 45.4.0](client-interop.md). The SDK exchanged text with the panel. Strict version discovery and the SDK's continuous sync startup remain open. The pilot supports neither Element as a complete client nor communication between homeservers. The empty versions array and the 404 for standard push rules are intentional compatibility checks. Only isolated SDK calls are verified.
+The [SuperChat example](../examples/superchat/README.md) uses two Chromium contexts and [Matrix JS SDK 45.4.0](client-interop.md). The SDK’s continuous sync loop exchanged text with the panel, resumed after a missed event and used the host’s HTTPS discovery document with an explicit origin check. Strict automatic discovery rejects the empty version list. Element and interoperability between homeservers remain unverified.
 
 ## Release limits
 
@@ -52,7 +54,7 @@ The [SuperChat example](../examples/superchat/README.md) uses two Chromium conte
 | Account recovery | The host owns sign-in and recovery. After losing a device, revoke the account's device sessions and exchange a new authenticated host session.                                                                   |
 | Media            | File uploads, media downloads, thumbnails and attachments are unsupported.                                                                                                                                       |
 | Retention        | No automatic expiration, session cleanup or retention policy. The pilot enforces a combined 8 MiB limit for room history, transactions and notices. Redaction does not erase snapshots or other clients’ copies. |
-| Notifications    | Private sync notices and a host-driven outbox for reviews. Only a test delivery hook has been exercised. No APNs, FCM, Web Push, standard Matrix push rules or push gateway.                                     |
+| Notifications    | Private sync notices and a host-driven outbox for reviews. Only a test delivery hook has been exercised. No APNs, FCM, Web Push, editable Matrix push rules or push gateway.                                     |
 | Federation       | Disabled. No server discovery, signing identity, trusted peers, remote room joins, state resolution or cross-server synchronization.                                                                             |
 | Distribution     | Unpublished, private npm package in a public source repository. Approval of source reuse, identity policy, release scope, security and rollback still belongs to the project owners.                             |
 

@@ -60,6 +60,7 @@ The client rereads authorized history on sync and discards its projection on
 redaction, visibility reset or membership loss. Redacting an original hides the
 whole message in the panel. Matrix edits are separate events. The demo has no
 persistent outbox, attachment handling or push delivery. The verifier also exchanges messages in both directions between the panel and
-the unmodified Matrix JS SDK. It checks the SDK’s plain text is marked as unknown
-and compares the panel response with the SDK’s copy. For independent discovery
+the unmodified Matrix JS SDK running `startClient()`. It checks that the SDK’s
+plain text has unknown context and compares the reply’s event ID in the SDK
+timeline with the panel’s history. See `panel-sdk.png` in the output directory. For independent discovery
 and token login, see the [HTTPS test](../../docs/client-interop.md).
