@@ -24,3 +24,9 @@ await app.register(chat.fastify())
 Supply your own session type and account functions. Return `{ id }` from a trusted lookup, or `null` on failure. Select an immutable, unique local ID. After your application authenticates someone, call `chat.exchange(session)` on the server and give that user's device its own credentials over HTTPS. Never let the request choose the sender. Keep tokens out of application and reverse proxy logs.
 
 See the [working example](examples/fastify/server.mjs), [compatibility and baseline](docs/compatibility.md) and [implementation checklist](https://github.com/mieweb/matrix-chat-server/issues/1).
+
+## Account lifecycle
+
+For an independent client, provide `identity.consumeLoginToken(ticket)`. Atomically consume a short-lived single-use ticket created by your host and return the verified application session. The package then offers [Matrix token login](https://spec.matrix.org/v1.20/client-server-api/#token-based-login). An app session, one-use ticket and device bearer token have distinct purposes. Do not send an app cookie as a Matrix access token.
+
+Each exchange creates a fresh device and a one-hour token. The store keeps a digest of the token as the lookup key. Logout invalidates just that device. `identity.isActive(id)` must reflect the host's current account status. On account disablement, block login first and call `await chat.revokeUser(id)` before re-enabling access. For permanent deletion use `await chat.revokeUser(id, { retire: true })` and retain the tombstone. Never recycle local IDs. Use separate storage namespaces per installation.
