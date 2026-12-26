@@ -7,7 +7,7 @@ The embedded `createMatrixServer` API targets the [Matrix v1.20 client API](http
 | GET /\_matrix/client/versions                                  | Partial discovery, empty versions                                                           | Packed Fastify fixture                                |
 | GET /\_matrix/client/v3/account/whoami                         | Verified with a host-issued token, missing token and invalid token                          | Packed Fastify fixture                                |
 | GET, POST login and POST logout                                | Optional one-use host ticket, one device per login                                          | Identity tests                                        |
-| POST createRoom, invite, join, leave, kick                     | Local invite-only, creator manages membership                                               | Room tests                                            |
+| POST createRoom, invite, join, leave, kick                     | Local creation. Creator-managed membership on local and opt-in dynamic rooms                | Room tests                                            |
 | PUT send, redact                                               | Text, replacements and redactions with transaction deduplication                            | Room and restart tests                                |
 | GET joined_rooms, messages, members, event, state              | Current members, shared history, numeric pagination, no historical membership query         | Room tests                                            |
 | GET capabilities and pushrules/                                | Local room format, host-managed accounts, read-only empty global ruleset                    | SDK startup and sync tests                            |
@@ -48,7 +48,7 @@ The [SuperChat example](../examples/superchat/README.md) uses two Chromium conte
 
 ## Native Fastify federation
 
-The [native pilot](native-federation.md) stores signing identity bindings, delivery queues and receipts in application storage. The packed Fastify pair uses real MIE ChimeraDB with separate collections. The optional Synapse comparison uses memory storage on the native side. Both tests cover signed requests and device delivery. Both also compare messages, edits, reconfirmations and redactions in fixed-membership shared rooms. [The native roadmap](https://github.com/mieweb/matrix-chat-server/issues/17) tracks general room membership and history repair.
+The [native pilot](native-federation.md) stores signing identity bindings, delivery queues and receipts in application storage. The packed Fastify pair uses real MIE ChimeraDB with separate collections. The optional Synapse comparison uses memory storage on the native side. Both tests cover signed requests and device delivery. Both also compare messages, edits, reconfirmations and redactions in fixed-membership shared rooms. The [dynamic membership test](dynamic-membership.md) exercises signed invites, joins and departures between pinned native hosts. [The native roadmap](https://github.com/mieweb/matrix-chat-server/issues/17) tracks remaining federation work.
 
 ## Federated lab
 

@@ -1,3 +1,6 @@
+import { dynamicMembership } from './membership.js'
+import { applyMembership, member } from './member-events.js'
+import { userParts } from './devices.js'
 import { createHash } from 'node:crypto'
 import type { Content, Room, RoomEvent } from '../model.js'
 import { MatrixError } from '../errors.js'
@@ -100,16 +103,40 @@ export function sharedRooms(
   active: (id: string) => Promise<boolean>,
   ready: () => Promise<void>,
   push?: PushHook,
+  enabled = false,
 ) {
   const store = roomStore(server, storage)
   const own = { keyId: signer.keyId, publicKey: publicKey(signer) }
   const pin = (origin: string) => (origin === server ? own : peer(origin))
   const setup = roomSetup(server, signer, pin, active)
 
+  const dynamic = enabled
+    ? dynamicMembership(server, store, signer, peer, pin, setup, active, ready, applyBatch)
+    : undefined
+
+  function requireSender(
+    room: Room | undefined,
+    origin: string,
+  ): asserts room is Room & { graph: NonNullable<Room['graph']> } {
+    if (!room?.graph?.dynamic) return requirePartner(room, origin)
+    // Permit in-flight events sent before a removal to reach event auth.
+    // History reads still require a currently joined resident.
+    requireRoom(
+      dynamic &&
+        room.events.some(
+          (e) =>
+            e.type === member &&
+            e.content.membership === 'join' &&
+            userParts(e.state_key).server === origin,
+        ),
+    )
+  }
+
   async function history(origin: string, roomId: string, kind: string, params: URLSearchParams) {
     const { data } = await store.read()
     const room = data.rooms.find((r) => r.id === roomId)
     requirePartner(room, origin)
+    requireRoom(!room.graph.dynamic || dynamic)
     return historyResponse(room, server, kind, params)
   }
 
@@ -126,7 +153,11 @@ export function sharedRooms(
       const erasedBy = Object.keys(event.content).length
         ? undefined
         : redactions.get(event.event_id)
-      apply(room, pdu, event, erasedBy)
+      if (pdu.type === member) {
+        requireRoom(dynamic)
+        pin(userParts(pdu.state_key).server)
+        applyMembership(room, pdu, server)
+      } else apply(room, pdu, event, erasedBy)
       data.positions[event.event_id] = position
       await recordNotices(data, event, server, push)
       installed++
@@ -139,6 +170,7 @@ export function sharedRooms(
     const { data } = await store.read()
     const room = data.rooms.find((r) => r.id === roomId)
     requirePartner(room, destination)
+    requireRoom(!room.graph.dynamic || dynamic)
     const events = await fetchHistory(
       roomId,
       peer(destination),
@@ -165,7 +197,7 @@ export function sharedRooms(
     const gaps = new Map<string, Set<string>>()
     for (const pdu of events) {
       const room = data.rooms.find((r) => r.id === pdu.room_id)
-      requirePartner(room, origin)
+      requireSender(room, origin)
       if (room.graph.links[eventId(pdu)]) continue
       for (const ref of pdu.prev_events) {
         if (room.graph.links[ref] || incoming.has(ref)) continue
@@ -209,6 +241,7 @@ export function sharedRooms(
     return result
   }
   const api = {
+    membership: dynamic?.api,
     repair,
     async create(creator: string, invitees: readonly string[]) {
       await ready()
@@ -236,6 +269,7 @@ export function sharedRooms(
   }
   function signEvent(room: Room, event: RoomEvent) {
     const graph = room.graph!
+    requireRoom(!graph.dynamic || dynamic)
     const { sender, content, type, origin_server_ts } = event
     const pdu = signNext(room, { sender, content, type, origin_server_ts }, server, signer)
     if (
@@ -294,7 +328,18 @@ export function sharedRooms(
       (body.edus !== undefined && (!Array.isArray(body.edus) || body.edus.length))
     )
       throw invalid()
-    const events = body.pdus.map((raw) => verifyPdu(raw, origin, peer(origin)))
+    const events = body.pdus.map((raw) => {
+      if (!dynamic || raw?.type !== member) return verifyPdu(raw, origin, peer(origin))
+      // A resident routes a joining server's member event to other residents.
+      // Verify the actual author's signature as well as the signed transaction.
+      const author = userParts(raw.sender).server
+      const target = userParts(raw.state_key).server
+      const cosigner =
+        raw.content?.membership === 'invite' && target !== author
+          ? { ...pin(target), serverName: target }
+          : undefined
+      return verifyPdu(raw, author, pin(author), cosigner)
+    })
     const digest = (items: string[]) =>
       createHash('sha256').update(JSON.stringify(items)).digest('base64url')
     const receipt = digest([origin, txn])
@@ -316,7 +361,7 @@ export function sharedRooms(
         throw new MatrixError(507, 'M_RESOURCE_LIMIT_EXCEEDED', 'Room receipt store is full')
       receipts[receipt] = fingerprint
       for (const pdu of events)
-        requirePartner(
+        requireSender(
           data.rooms.find((r) => r.id === pdu.room_id),
           origin,
         )
@@ -331,5 +376,5 @@ export function sharedRooms(
       (room.graph?.pending ?? []).map((tx) => roomTransactionId(tx.destination, tx.eventId)),
     )
   }
-  return { api, signEvent, receive, transfer, pending, history }
+  return { api, signEvent, receive, transfer, pending, history, dynamic }
 }

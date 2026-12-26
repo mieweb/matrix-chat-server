@@ -1,3 +1,4 @@
+import { clientEvent } from './federation/pdu.js'
 import type { federation } from './federation/index.js'
 import type { devices } from './federation/devices.js'
 import { roomStore, type State } from './room-store.js'
@@ -56,7 +57,16 @@ async function sync(
   if (!inbox && cursor?.[3]) throw bad()
   const visibleRooms = []
   const hidden = []
-  for (const room of data.rooms) {
+  const invited = (data.invitations ?? []).filter((i) => i.invite.state_key === userId)
+  const waiting = invited.map(({ create, invite }) => ({
+    id: create.room_id,
+    creator: create.sender,
+    events: [clientEvent(create), clientEvent(invite)],
+  }))
+  for (const room of [
+    ...data.rooms.filter((r) => !waiting.some((i) => i.id === r.id)),
+    ...waiting,
+  ]) {
     const member = room.events.findLast((e) => e.type === 'm.room.member' && e.state_key === userId)
     if (!member) continue
     if (await allowed('GET', ['rooms', room.id, 'messages'])) visibleRooms.push({ room, member })
@@ -202,6 +212,31 @@ export function timeline<S>(
           )
             joined_rooms.push(room.id)
         return { joined_rooms }
+      }
+      const membershipApi = native?.api.rooms?.membership
+      if (
+        method === 'POST' &&
+        membershipApi &&
+        (data.rooms.some((r) => r.id === path[1] && r.graph?.dynamic) ||
+          data.invitations?.some(
+            (i) => i.invite.room_id === path[1] && i.invite.state_key === userId,
+          ))
+      ) {
+        const action =
+          path.length === 2 && path[0] === 'join'
+            ? 'join'
+            : path.length === 3 && path[0] === 'rooms'
+              ? path[2]
+              : undefined
+        if (action === 'join' || action === 'leave') {
+          await membershipApi[action](path[1], userId)
+          return action === 'join' ? { room_id: path[1] } : {}
+        }
+        if (action === 'invite' || action === 'kick') {
+          if (typeof body.user_id !== 'string' || body.user_id === userId) throw bad()
+          await membershipApi[action](path[1], userId, body.user_id)
+          return {}
+        }
       }
       if (method === 'PUT' && data.rooms.some((r) => r.graph && r.id === path[1]))
         await native?.api.ready()

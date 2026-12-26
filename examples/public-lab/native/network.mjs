@@ -173,6 +173,7 @@ export function simulation(config, engine, directory, runtime) {
 
   return {
     local,
+    connected: (scope) => current(scope).mode === 'connected',
     network,
     receive,
     deliver,

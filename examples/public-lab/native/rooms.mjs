@@ -5,6 +5,7 @@ import { names } from '../engines.mjs'
 import { hash, home, lifetime, replay, samplesFor } from '../scenarios.mjs'
 import { call, clientPath, listen, setupPath } from './https.mjs'
 import { simulation } from './network.mjs'
+import { membershipExercise, exerciseScope } from './membership.mjs'
 import { delivery } from './delivery.mjs'
 
 const missing = () => Object.assign(Error('Unknown workspace'), { status: 404 })
@@ -35,7 +36,7 @@ export async function nativeRooms(config, engine, storage) {
   const instances = new Map()
   const tokens = new Map()
   const binding = serverName + '/federation/identity'
-  function runtime(scope, expires, disposable = false) {
+  function runtime(scope, expires, disposable = false, dynamicMembership = false) {
     if (!/^[a-f0-9]{64}$/.test(scope) || !(expires > Date.now())) throw missing()
     if (!disposable && instances.has(scope)) return instances.get(scope)
     const key = (k) => (k === binding ? k : namespace(scope) + k)
@@ -55,7 +56,11 @@ export async function nativeRooms(config, engine, storage) {
       serverName,
       identity,
       storage: scoped,
-      federation: { ...federation, allowHistory: (_, origin) => !links.paused(scope, origin) },
+      federation: {
+        ...federation,
+        dynamicMembership,
+        allowHistory: (_, origin) => !links.paused(scope, origin),
+      },
     })
     if (!disposable) {
       if (instances.size >= 128) instances.delete(instances.keys().next().value)
@@ -64,6 +69,16 @@ export async function nativeRooms(config, engine, storage) {
     return chat
   }
   const links = simulation(config, engine, directory, runtime)
+  const members = membershipExercise({
+    engine,
+    config,
+    storage,
+    directory,
+    runtime,
+    register,
+    connected: links.connected,
+    token,
+  })
   const worker = delivery(
     storage,
     runtime,
@@ -120,13 +135,7 @@ export async function nativeRooms(config, engine, storage) {
     if (action !== 'install') throw missing()
     await worker.register(scope, room.expires)
     await api.install(state)
-    const key = route(room.id)
-    const record = JSON.stringify({ scope, expires: room.expires })
-    if (
-      !(await storage.compareAndSwap(key, 0, record)) &&
-      (await storage.read(key))?.data !== record
-    )
-      throw missing()
+    await register(room.id, scope, room.expires)
     for (let i = 0; i < 16; i++) {
       const row = await storage.read(catalog(scope))
       const current = row ? JSON.parse(row.data) : { rooms: [], expires: room.expires }
@@ -140,30 +149,67 @@ export async function nativeRooms(config, engine, storage) {
     throw Error('Concurrent workspace setup')
   }
 
+  async function register(id, scope, expires, dynamic = false) {
+    const key = route(id)
+    const record = JSON.stringify({ scope, expires, ...(dynamic && { dynamic: true }) })
+    if (
+      !(await storage.compareAndSwap(key, 0, record)) &&
+      (await storage.read(key))?.data !== record
+    )
+      throw missing()
+  }
+
   async function matrix(request) {
     const path = new URL(request.url).pathname
     const history =
       request.method === 'GET' &&
       /^\/_matrix\/federation\/v1\/(?:backfill|timestamp_to_event)\/([^/]+)$/.exec(path)
-    if (!history && !path.startsWith('/_matrix/federation/v1/send/')) return root.handle(request)
+    const membership =
+      /^\/_matrix\/federation\/(?:v1\/make_(?:join|leave)|v2\/(?:invite|send_join|send_leave))\/([^/]+)\/[^/]+$/.exec(
+        path,
+      )
+    if (!membership && !history && !path.startsWith('/_matrix/federation/v1/send/'))
+      return root.handle(request)
     // Resolve an existing room by its opaque ID. The package still authenticates
     // the untouched request and verifies every signed event against its history.
-    const body = history ? undefined : await request.clone().json()
-    const id = history ? decodeURIComponent(history[1]) : body?.pdus?.[0]?.room_id
+    const lookup = membership || history
+    const body = lookup ? undefined : await request.clone().json()
+    let id
+    try {
+      id = lookup ? decodeURIComponent(lookup[1]) : body?.pdus?.[0]?.room_id
+    } catch {
+      throw Object.assign(Error('Invalid room path'), { status: 400 })
+    }
     if (
       typeof id !== 'string' ||
-      (!history && (!Array.isArray(body.pdus) || body.pdus.some((p) => p?.room_id !== id)))
+      (!lookup && (!Array.isArray(body.pdus) || body.pdus.some((p) => p?.room_id !== id)))
     )
       throw missing()
     const row = await storage.read(route(id))
     if (!row) throw missing()
-    const { scope, expires } = JSON.parse(row.data)
+    const { scope, expires, dynamic } = JSON.parse(row.data)
+    if (dynamic) {
+      if (!links.connected(scope)) throw missing()
+      return runtime(exerciseScope(scope), expires, false, true).handle(request)
+    }
+    if (membership) throw missing()
     if (history) return runtime(scope, expires).handle(request)
     return links.deliver(scope, body, (disposable) =>
       runtime(scope, expires, disposable).handle(request),
     )
   }
 
+  async function token(chat, scope, id) {
+    const key = scope + '/' + id
+    let session = tokens.get(key)
+    if (!session || session.until <= Date.now()) {
+      const { access_token, expires_in_ms } = await chat.exchange(id)
+      session = { token: access_token, until: Date.now() + expires_in_ms - 30000 }
+      if (tokens.size >= 2048) tokens.delete(tokens.keys().next().value)
+      tokens.set(key, session)
+    }
+    return session.token
+  }
   // A trusted lab front end may pick a synthetic role. Its owning application
   // exchanges that role for a local session and performs the Matrix client call.
   async function client(request, source = engine) {
@@ -191,15 +237,7 @@ export async function nativeRooms(config, engine, storage) {
     if (request.method === 'PUT' && links.blocked(scope, source))
       throw Object.assign(Error('Isolated role'), { status: 409 })
     const chat = runtime(scope, data.expires)
-    const key = scope + '/' + id
-    let session = tokens.get(key)
-    if (!session || session.until <= Date.now()) {
-      const { access_token, expires_in_ms } = await chat.exchange(id)
-      session = { token: access_token, until: Date.now() + expires_in_ms - 30000 }
-      if (tokens.size >= 2048) tokens.delete(tokens.keys().next().value)
-      tokens.set(key, session)
-    }
-    request.headers.set('authorization', 'Bearer ' + session.token)
+    request.headers.set('authorization', 'Bearer ' + (await token(chat, scope, id)))
     const res = await chat.handle(request)
     if (request.method === 'PUT' && res.ok) worker.schedule(scope, data.expires)
     return res
@@ -279,7 +317,13 @@ export async function nativeRooms(config, engine, storage) {
     }
     return { space, rooms }
   }
-  const server = await listen(config, { setup, client, matrix, network: links.local })
+  const server = await listen(config, {
+    setup,
+    client,
+    matrix,
+    network: links.local,
+    membership: members.local,
+  })
   await worker.resume()
   const close = () => {
     worker.close()
@@ -293,7 +337,8 @@ export async function nativeRooms(config, engine, storage) {
     reader,
     actor,
     hosts,
-    network: links.network,
+    network: (data) =>
+      Object.hasOwn(data, 'membership') ? members.request(data) : links.network(data),
     implementation: 'typescript',
     close,
   }

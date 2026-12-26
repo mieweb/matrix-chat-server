@@ -393,6 +393,42 @@ async function partition(t, urls, { space, id, root, samId, clients }) {
   )
 }
 
+async function membershipExercise(t, urls, space, roomId) {
+  const path = '/matrix/api/network'
+  let source = 0
+  const command = (membership, status = 200) =>
+    request(urls[source++ % 3], path, { space, roomId, membership }, {}, status)
+  assert.deepEqual(await command('status'), { stage: 'empty' })
+  await command('join', 409)
+  await request(
+    urls[1],
+    path,
+    { space, roomId, membership: 'create', target: '@unapproved:elsewhere.test' },
+    {},
+    409,
+  )
+  let id
+  async function step(action, expected) {
+    const result = await command(action)
+    id ??= result.roomId
+    assert.ok(id && id !== roomId)
+    assert.equal(result.roomId, id)
+    assert.equal(result.stage, expected)
+    assert.deepEqual(await command('status'), result)
+    return result
+  }
+  await step('create', 'created')
+  await step('invite', 'invited')
+  await step('join', 'joined')
+  await step('leave', 'left')
+  await step('invite', 'invited')
+  await step('join', 'joined')
+  await step('kick', 'removed')
+  t.diagnostic(
+    'A new Fastify room admitted Hono, then Meteor. Meteor left, rejoined by invitation and lost read access on removal. The sample stayed separate.',
+  )
+}
+
 test('native Hono, Fastify and Meteor recover after a process outage and live network partitions', async (t) => {
   checkHarness()
   const samples = resolve(SUPERCHAT_SAMPLES ?? '../ui/examples/superchat-lab/samples.mjs')
@@ -501,6 +537,7 @@ test('native Hono, Fastify and Meteor recover after a process outage and live ne
       'Reconnected Meteor caught up automatically. All three databases have identical event IDs, senders, timestamps, membership and confirmations.',
     )
     await partition(t, urls, { space, id, root, samId: mxid('sam'), clients: [jordan, alex, sam] })
+    await membershipExercise(t, urls, space, id)
     const [hono, fastify, meteorEvents] = await durableEvents({ sqlite, space, id, names })
     assert.deepEqual(hono, fastify)
     assert.deepEqual(hono, meteorEvents)
