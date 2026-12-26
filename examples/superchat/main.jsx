@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Check, History, MessagesSquare, Pencil, Trash2, X, RotateCcw } from 'lucide-react'
 import { SuperChat } from '@panel'
-import { CopyLink, guestFor, HostPicker, Tools, TransportLink } from './tools.jsx'
+import { CopyLink, guestFor, HostPicker, Tools, TransportLink, transportLabel } from './tools.jsx'
 import { connect, draftContext, labPath, openLab } from './client.mjs'
 
 const root = createRoot(document.getElementById('root'))
@@ -23,7 +23,11 @@ if (location.pathname.startsWith('/matrix')) {
 }
 const requestedTransport =
   new URLSearchParams(location.search).get('transport') === 'bridge' ? 'bridge' : 'matrix'
-const lab = await openLab(requestedTransport).catch(() => null)
+let missingInvitation = false
+const lab = await openLab(requestedTransport).catch((error) => {
+  missingInvitation = error.cause === 'missing-invitation'
+  return null
+})
 const { rooms, serverName, space, transport = requestedTransport } = lab ?? {}
 const fragment = space ? '#' + space + '/' : '#'
 const roleKey = space ? 'demo-actor-' + space : 'demo-actor'
@@ -424,10 +428,7 @@ function App() {
           <span>
             <MessagesSquare size={21} />
           </span>
-          SuperChat{' '}
-          <small>
-            {!space ? 'Matrix' : transport === 'bridge' ? 'Private bridge' : 'Matrix federation'}
-          </small>
+          SuperChat <small>{space ? transportLabel(lab) : 'Matrix'}</small>
         </div>
         <label>
           Scenario
@@ -490,8 +491,19 @@ root.render(
     <App />
   ) : (
     <main className="demo d-missing">
-      <h1>Couldn’t open these samples</h1>
-      <p>The link may have expired, or the server may be busy.</p>
+      <h1>
+        {missingInvitation
+          ? 'This invitation is no longer available'
+          : 'Couldn’t open these samples'}
+      </h1>
+      {missingInvitation ? (
+        <p>
+          The room may have expired or belonged to an earlier lab. Open fresh samples, then use
+          Tools → Copy invitation to share a new room.
+        </p>
+      ) : (
+        <p>The lab may be busy. Reload to retry or open fresh samples.</p>
+      )}
       <button className="d-primary" onClick={freshSamples}>
         Open fresh samples
       </button>

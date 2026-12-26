@@ -28,13 +28,15 @@ export async function openLab(requestedTransport) {
     credentials: 'omit',
     body: JSON.stringify(link ? { space: link[1] } : newWorkspace(requestedTransport)),
   })
+  if (link && [404, 410].includes(response.status))
+    throw new Error('Room unavailable', { cause: 'missing-invitation' })
   if (!response.ok) throw new Error('Workspace unavailable')
   const data = await response.json()
   if (
     !/^[a-f0-9]{32}$/.test(data.space) ||
     (link && (link[1] !== data.space || !data.rooms.some((room) => room.id === link[2])))
   )
-    throw new Error('Unknown room')
+    throw new Error('Unknown room', { cause: 'missing-invitation' })
   return data
 }
 

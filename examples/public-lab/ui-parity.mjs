@@ -9,6 +9,7 @@ const { chromium, expect: assertions } = createRequire(
 )('@playwright/test')
 const expect = assertions.configure({ timeout: 45000 })
 const bridge = process.env.MATRIX_TEST_BRIDGE === '1'
+const native = !bridge
 const transport = bridge ? 'bridge' : 'matrix'
 const search = bridge ? '?transport=bridge' : ''
 const servers = new Map()
@@ -41,7 +42,7 @@ async function ready(page, engine, actor) {
   assert.equal(new URL(page.url()).origin, origin(engine))
   assert.equal(new URL(page.url()).search, search)
   await expect(page.locator('.d-brand small')).toHaveText(
-    bridge ? 'Private bridge' : 'Matrix federation',
+    bridge ? 'Private bridge' : 'Native Matrix',
   )
   assert.match(hash(page), /^#[a-f0-9]{32}\/![^/]+$/)
 }
@@ -54,7 +55,7 @@ async function capture(page, name) {
   await page.evaluate(() => document.activeElement?.blur())
   await page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' })
 }
-async function inspect(page) {
+async function inspect(page, compared = false) {
   await page.getByText('Inspector', { exact: true }).click()
   const view = page.getByLabel('Authorized messages')
   await expect(view).toBeVisible()
@@ -66,6 +67,17 @@ async function inspect(page) {
   assert.equal(data.database, 'MongoDB')
   assert.equal(data.actor, 'sam')
   assert.equal(data.transport, transport)
+  if (native) {
+    assert.equal(data.implementation, 'typescript')
+    if (compared) {
+      assert.equal(data.comparison.length, 3)
+      for (const peer of data.comparison) {
+        assert.equal(peer.implementation, 'typescript')
+        assert.equal(peer.serverName, servers.get(peer.engine))
+        assert.equal(peer.match, true)
+      }
+    }
+  }
   if (!bridge) {
     assert.equal(data.serverName, servers.get('meteor'))
     assert.ok(data.actorMxid.endsWith(':' + servers.get('meteor')))
@@ -98,6 +110,7 @@ async function inspect(page) {
   assert.equal(workspace.space, space)
   assert.equal(workspace.transport, transport)
   assert.equal(workspace.serverName, data.serverName)
+  if (native) assert.equal(workspace.implementation, 'typescript')
   const { people } = workspace.rooms.find((room) => room.id === data.roomId)
   return data.messages.map((message) => {
     const actorId = bridge
@@ -128,6 +141,12 @@ try {
       .getByRole('dialog')
       .getByRole('link', { name: bridge ? 'Try Matrix federation' : 'Try the private bridge' }),
   ).toHaveAttribute('href', bridge ? '/matrix/' : '/matrix/?transport=bridge')
+  if (native) {
+    const route = sam.getByRole('dialog').locator('.d-route')
+    await expect(route).toContainText('Native Matrix · TypeScript')
+    await expect(route).toContainText('SQLite')
+    await expect(route).toContainText('exchange signed room events directly')
+  }
   await picker(sam, 'Guest role').selectOption('alex')
   await picker(sam, 'Guest backend').selectOption('fastify')
   await capture(sam, 'hono-invitation')
@@ -181,6 +200,21 @@ try {
   await sam.setViewportSize({ width: 1290, height: 960 })
   console.log('Meteor reconfirmation reached Fastify and survived reload.')
 
+  if (native) {
+    phase = 'Jordan reconfirms in Hono while Sam and Alex watch from other servers'
+    const jordan = await device()
+    await jordan.goto(origin('hono') + '/matrix/?as=jordan' + room)
+    await ready(jordan, 'hono', 'jordan')
+    await expect(row(jordan, 1)).toContainText('Reconfirmed')
+    await button(row(jordan, 2), 'Reconfirm').click()
+    await expect(row(alex, 2)).toContainText('Reconfirmed')
+    await expect(row(sam, 2)).toContainText('Reconfirmed')
+    await expect(row(jordan, 2)).toContainText('Reconfirmed')
+    await capture(jordan, 'hono-reconfirmed')
+    await jordan.close()
+    console.log('Hono reconfirmation reached both Fastify and Meteor.')
+  }
+
   phase = 'compare all stores on the untouched five-reply scenario'
   await picker(sam, 'Scenario').selectOption({ label: 'Five replies to review' })
   await expect(button(sam, 'Reconfirm all (5)')).toBeVisible()
@@ -194,6 +228,7 @@ try {
   if (!bridge) {
     for (const entry of (await comparison.json()).results) {
       assert.ok(entry.serverName && entry.match)
+      if (native) assert.equal(entry.implementation, 'typescript')
       servers.set(entry.engine, entry.serverName)
     }
     assert.equal(new Set(servers.values()).size, 3)
@@ -205,10 +240,11 @@ try {
   }
   for (const name of servers.values())
     await expect(results.filter({ hasText: name })).toContainText('Matches')
+  if (native) await expect(results.filter({ hasText: 'TypeScript' })).toHaveCount(3)
   await capture(sam, 'compare-all')
 
   phase = 'inspect event references and download a portable archive'
-  const before = await inspect(sam)
+  const before = await inspect(sam, true)
   await capture(sam, 'inspector')
   const [download] = await Promise.all([
     sam.waitForEvent('download'),
@@ -247,6 +283,63 @@ try {
   assert.ok(after.every((row) => !before.some((old) => old.id === row.id)))
   await button(sam, 'Close tools').click()
   await capture(sam, 'meteor-imported')
+  if (native) {
+    phase = 'bulk reconfirmation in Meteor reaches both peers in one event'
+    const jordan = await device()
+    const imported = hash(sam)
+    async function watchImportedRoom(page, engine, actor) {
+      await page.goto(origin(engine) + '/matrix/?as=' + actor + imported)
+      await ready(page, engine, actor)
+      await expect(page.getByRole('article').filter({ hasText: 'Needs review' })).toHaveCount(5)
+    }
+    await Promise.all([
+      watchImportedRoom(alex, 'fastify', 'alex'),
+      watchImportedRoom(jordan, 'hono', 'jordan'),
+    ])
+    const puts = []
+    sam.on('request', (req) => {
+      if (req.method() === 'PUT') puts.push(req)
+    })
+    await sam.setViewportSize({ width: 390, height: 844 })
+    await capture(sam, 'bulk-phone')
+    await button(sam, 'Reconfirm all (5)').click()
+    const confirmed = (page) => page.getByRole('article').filter({ hasText: 'Reconfirmed' })
+    for (const page of [sam, alex, jordan]) await expect(confirmed(page)).toHaveCount(5)
+    assert.equal(puts.length, 1)
+    assert.equal(
+      new URL(puts[0].url()).pathname.split('/').at(-2),
+      'org.mieweb.superchat.reconfirm',
+    )
+    assert.equal(puts[0].postDataJSON().replies.length, 5)
+    await capture(sam, 'bulk-phone-confirmed')
+    await alex.reload()
+    await expect(confirmed(alex)).toHaveCount(5)
+    console.log('A single Meteor bulk action confirmed all five replies on every server.')
+  }
+  if (native) {
+    phase = 'retired invitation offers a fresh start without silently switching rooms'
+    // This synthetic legacy capability should return 404. Isolate the expected
+    // response from the HTTP failure checks for the active participants.
+    const retired = await browser.newPage()
+    const space = '00f' + '0'.repeat(29)
+    const link = origin('hono') + '/matrix/#' + space + '/!retired:fastify.superchat.test:18442'
+    const attempts = []
+    const isOpen = (r) => new URL(r.url()).pathname === '/matrix/api/open'
+    retired.on('request', (req) => {
+      if (isOpen(req)) attempts.push(req.postDataJSON())
+    })
+    const [response] = await Promise.all([retired.waitForResponse(isOpen), retired.goto(link)])
+    assert.ok([404, 410].includes(response.status()))
+    await expect(
+      retired.getByRole('heading', { name: 'This invitation is no longer available' }),
+    ).toBeVisible()
+    await expect(button(retired, 'Open fresh samples')).toBeVisible()
+    assert.deepEqual(attempts, [{ space }])
+    assert.equal(retired.url(), link)
+    await capture(retired, 'retired-invitation')
+    await retired.close()
+    console.log('Retired invitations offer fresh samples without silently switching rooms.')
+  }
   assert.equal(failures.length, 0)
   console.log(
     transport,

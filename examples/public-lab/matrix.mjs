@@ -27,7 +27,7 @@ const references = (event) => ({
 })
 
 // Expose only a single room's message events. In particular, never forward
-// an application service's account data, devices or other rooms to a browser.
+// a host's account data, devices or other rooms to a browser.
 function timeline(roomId, events) {
   return events
     .filter(
@@ -53,9 +53,9 @@ async function history(user, id, signal) {
   return events
 }
 
-async function sync(reader, id, query, signal, native) {
+async function sync(reader, id, query, signal) {
   const filter = JSON.stringify({
-    room: { ...(!native && { rooms: [id] }), timeline: { limit: 100 } },
+    room: { timeline: { limit: 100 } },
   })
   const since = query.get('since')
   const timeout = Math.min(Number(query.get('timeout') || 0), 20000)
@@ -83,15 +83,11 @@ export function matrixLab({ engine, samples, provider }) {
   let provisioning = 0
 
   async function joined(view, id, user, signal) {
-    if (implementation === 'typescript') {
-      const { chunk } = await view.request('GET', ['rooms', id, 'members'], {
-        query: { membership: 'join' },
-        signal,
-      })
-      return chunk.some((e) => e.state_key === user.userId)
-    }
-    const { joined } = await view.request('GET', ['rooms', id, 'joined_members'], { signal })
-    return Object.hasOwn(joined, user.userId)
+    const { chunk } = await view.request('GET', ['rooms', id, 'members'], {
+      query: { membership: 'join' },
+      signal,
+    })
+    return chunk.some((e) => e.state_key === user.userId)
   }
 
   async function lab(action, data) {
@@ -148,7 +144,7 @@ export function matrixLab({ engine, samples, provider }) {
         device_id,
         // A native workspace has 1,024 durable transaction IDs. Leave room for
         // both peers, including the other scenarios and simultaneous writes.
-        eventLimit: implementation === 'typescript' ? Math.floor(500 / rooms.length) : 500,
+        eventLimit: Math.floor(500 / rooms.length),
         expires: Math.min(room.expires, Date.now() + 3600000),
       })
       return reply({ user_id: user.userId, access_token, device_id })
@@ -202,8 +198,7 @@ export function matrixLab({ engine, samples, provider }) {
     if (method === 'GET') {
       if (url.pathname === '/_matrix/client/v3/account/whoami')
         return reply({ user_id: user.userId, device_id })
-      if (url.pathname === '/_matrix/client/v3/sync')
-        return sync(view, id, query, signal, implementation === 'typescript')
+      if (url.pathname === '/_matrix/client/v3/sync') return sync(view, id, query, signal)
     }
     if (path[0] !== 'rooms' || path[1] !== id) return refuse(403)
     const [, , op, target, txn] = path

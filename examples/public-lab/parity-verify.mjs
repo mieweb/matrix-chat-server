@@ -44,6 +44,7 @@ try {
     assert.match(data.space, /^[0-9a-f]{32}$/)
     assert.ok(data.serverName && data.rooms.length)
     if (!bridge) {
+      assert.equal(data.implementation, 'typescript')
       names[index] ??= data.serverName
       assert.equal(data.serverName, names[index])
       for (const room of data.rooms) {
@@ -119,6 +120,17 @@ try {
     return api
   }
   const observer = bridge ? 'sam' : 'jordan'
+  if (!bridge) {
+    for (const [index, actor] of [observer, 'alex', 'sam'].entries()) {
+      const device = await lab(index, 'session', { space, actor, roomId })
+      const headers = { 'X-Lab-Id': space, authorization: 'Bearer ' + device.access_token }
+      await request(index, 'POST', apiRoot + 'logout', {}, headers)
+      await request(index, 'GET', apiRoot + 'account/whoami', undefined, headers, [401])
+    }
+    console.log(
+      'All three hosts revoked their own lab sessions. Reopening the same invitation creates fresh sessions.',
+    )
+  }
   const clients = await Promise.all([client(0, observer), client(1, 'alex'), client(2, 'sam')])
   function visible(events) {
     if (events.some((e) => e.type === 'm.room.redaction' || e.unsigned?.redacted_because))
@@ -138,7 +150,7 @@ try {
     } while (Date.now() < deadline)
     throw new Error('Incomplete history')
   }
-  // Synapse can deliver concurrent events in a different order on each peer.
+  // Matrix peers can deliver concurrent events in a different order on each peer.
   // Compare the immutable parts and ignore per-reader unsigned metadata.
   const records = (events) =>
     events
@@ -240,7 +252,10 @@ try {
   for (const [index, engine] of engines.entries()) {
     const row = compare.results.find((r) => r.engine === engine)
     assert.equal(row.database, databases[index])
-    if (!bridge) assert.equal(row.serverName, names[index])
+    if (!bridge) {
+      assert.equal(row.implementation, 'typescript')
+      assert.equal(row.serverName, names[index])
+    }
     assert.equal(row.match, true)
   }
   const exported = await lab(1, 'export', { space, roomId })

@@ -2,7 +2,7 @@
 
 Two Fastify applications can share a conversation, exchange edits and reconfirm replies using their own accounts, HTTP listeners and MIE ChimeraDB storage. Each application runs the TypeScript package without Synapse, Python, application-service credentials or a snapshot bridge.
 
-**Shared rooms require explicit host approval.** The native test covers a fixed membership, signed Matrix room events and private review notices. The [public lab](../examples/public-lab/README.md) still uses Synapse for its shared rooms. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks the remaining work.
+**Shared rooms require explicit host approval.** The native test covers a fixed membership, signed Matrix room events and private review notices. The [lab deployment](../examples/public-lab/README.md) uses the same native exchange through three different applications and databases. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks the remaining work.
 
 ## Run the native test first
 

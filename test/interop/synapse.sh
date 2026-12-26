@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 test -f dist/index.js || { echo 'Run npm run build first.' >&2; exit 1; }
-id=$(docker run -d --rm --network bridge -v "$PWD/examples/public-lab/synapse:/setup:ro" \
+id=$(docker run -d --rm --network bridge -v "$PWD/test/interop/fixture:/setup:ro" \
   -v "$PWD/test/sdk-logging.mjs:/app/test/sdk-logging.mjs:ro" \
   -v "$PWD/test/interop:/app/test/interop:ro" -v "$PWD/package.json:/app/package.json:ro" \
   -v "$PWD/dist:/app/dist:ro" -v "$PWD/node_modules:/app/node_modules:ro" \

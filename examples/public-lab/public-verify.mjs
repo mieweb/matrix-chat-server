@@ -59,6 +59,8 @@ try {
   const workspace = await opening.json()
   const { engine, database, space, rooms } = workspace
   assert.equal(workspace.transport, transport)
+  const native = !bridge
+  if (native) assert.equal(workspace.implementation, 'typescript')
   assert.ok(workspace.serverName)
   const coffee = rooms.find((r) => r.title === 'Coffee after standup')
   const actorId = (id) => coffee.people.find((person) => person.id === id).mxid
@@ -70,7 +72,7 @@ try {
   assert.equal(new URL(share).origin, origin)
   assert.equal(new URL(share).search, query)
   await expect(sam.locator('.d-brand small')).toHaveText(
-    bridge ? 'Private bridge' : 'Matrix federation',
+    bridge ? 'Private bridge' : 'Native Matrix',
   )
   if (!bridge) {
     assert.notEqual(actorId('sam'), actorId('alex'))
@@ -86,6 +88,15 @@ try {
   await expect(article(sam, 0)).toContainText('medical emergency')
   for (const i of [1, 2, 3]) await expect(article(sam, i)).toContainText('Needs review')
   await expect(article(sam, 4)).not.toContainText('Needs review')
+  if (native) {
+    step = 'identify the native server and local room database'
+    await button(sam, 'Chat tools').click()
+    const route = sam.getByRole('dialog').locator('.d-route')
+    await expect(route).toContainText('Native Matrix · TypeScript')
+    await expect(route).toContainText(database)
+    await expect(route).toContainText(workspace.serverName)
+    await button(sam, 'Close tools').click()
+  }
   step = 'reject missing bearer token'
   const denied = await sam.request.get(origin + '/_matrix/client/v3/account/whoami', {
     headers: { 'X-Lab-Id': space },

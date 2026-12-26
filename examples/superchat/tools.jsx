@@ -5,6 +5,11 @@ import { archiveRequest, labPath } from './client.mjs'
 const names = { hono: 'Hono', fastify: 'Fastify', meteor: 'Meteor' }
 export const guestFor = (room, actor) => room.people.find((p) => p.id !== actor) ?? room.people[0]
 
+export function transportLabel(lab) {
+  if (lab.transport === 'bridge') return 'Private bridge'
+  return lab.implementation === 'typescript' ? 'Native Matrix' : 'Matrix federation'
+}
+
 export function TransportLink({ transport }) {
   const bridge = transport === 'bridge'
   return (
@@ -97,6 +102,7 @@ function download(archive) {
 
 function Dialog({ lab, room, actor, messages, close }) {
   const federated = lab.transport === 'matrix'
+  const native = federated && lab.implementation === 'typescript'
   const dialog = useRef(null)
   const input = useRef(null)
   const [guest, setGuest] = useState(() => guestFor(room, actor))
@@ -144,15 +150,19 @@ function Dialog({ lab, room, actor, messages, close }) {
       </header>
       <p>{room.title}</p>
       <div className="d-route">
-        <strong>{federated ? 'Matrix federation' : 'Private bridge'}</strong>
+        <strong>
+          {transportLabel(lab)}
+          {native && ' · TypeScript'}
+        </strong>
         <span>
           {names[lab.engine]} app · {lab.database}
         </span>
         <p>
           {federated ? (
             <>
-              Reading room history from Synapse on <bdi>{lab.serverName}</bdi>. Each role keeps its
-              Matrix ID when you switch backends.
+              {native ? 'The TypeScript servers exchange signed room events directly. ' : ''}
+              Reading from <bdi>{lab.serverName}</bdi>. Each role keeps its Matrix ID when you
+              switch backends.
             </>
           ) : (
             <>
@@ -228,7 +238,12 @@ function Dialog({ lab, room, actor, messages, close }) {
               <li key={r.engine}>
                 <span>
                   {names[r.engine]} · {r.database}
-                  {federated && <small>{r.serverName}</small>}
+                  {federated && (
+                    <small>
+                      <bdi>{r.serverName}</bdi>
+                      {r.implementation === 'typescript' && ' · TypeScript'}
+                    </small>
+                  )}
                 </span>
                 <span className={'d-state ' + (r.match ? 'reconfirmed' : 'needs_review')}>
                   {r.match ? 'Matches' : 'Different'}
@@ -248,7 +263,20 @@ function Dialog({ lab, room, actor, messages, close }) {
               engine: lab.engine,
               database: lab.database,
               transport: lab.transport,
+              implementation: lab.implementation,
               serverName: lab.serverName,
+              ...(federated &&
+                comparison?.messages === messages && {
+                  comparison: comparison.results.map(
+                    ({ engine, database, serverName, implementation, match }) => ({
+                      engine,
+                      database,
+                      serverName,
+                      implementation,
+                      match,
+                    }),
+                  ),
+                }),
               roomId: room.id,
               actor,
               actorMxid: room.people.find((p) => p.id === actor)?.mxid,

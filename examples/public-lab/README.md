@@ -2,15 +2,17 @@
 
 Open [the lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. New workspaces use **Matrix federation** by default. A fresh set of rooms can take tens of seconds to prepare. Reopening a shared room skips setup. The original lab stays at the root of each address.
 
-| Start on                                                   | Application database | Matrix room storage               |
-| ---------------------------------------------------------- | -------------------- | --------------------------------- |
-| [Hono](https://superchat-hono.os.mieweb.org/matrix/)       | SQLite               | Hono's Synapse SQLite database    |
-| [Fastify](https://superchat-fastify.os.mieweb.org/matrix/) | MIE ChimeraDB        | Fastify's Synapse SQLite database |
-| [Meteor](https://superchat-meteor.os.mieweb.org/matrix/)   | MongoDB              | Meteor's Synapse SQLite database  |
+This release displays **Native Matrix · TypeScript** in Chat tools. The previous release displays **Matrix federation** with a Synapse description. Check the label and compare all three servers before treating a public link as proof of a deployment.
+
+| Start on                                                   | Room history and delivery queue | Private server name         |
+| ---------------------------------------------------------- | ------------------------------- | --------------------------- |
+| [Hono](https://superchat-hono.os.mieweb.org/matrix/)       | SQLite                          | `hono.native.test:19441`    |
+| [Fastify](https://superchat-fastify.os.mieweb.org/matrix/) | MIE ChimeraDB                   | `fastify.native.test:19442` |
+| [Meteor](https://superchat-meteor.os.mieweb.org/matrix/)   | MongoDB                         | `meteor.native.test:19443`  |
 
 **Use fictional data only.** Anyone with a workspace link can see the other scenarios in that workspace and choose any participant. A role is a test persona. Never enter a real account, medical record or confidential message. The URL fragment is an unlisted workspace capability. Do not log full links.
 
-1. Start with **Coffee after standup**. Riley joined after the edit. The earlier replies are outlined. Compare the original wording and the current question in Revision history.
+1. Start with **Coffee after standup**. Riley first replied after the edit. The earlier replies are outlined. Compare the original wording and the current question in Revision history.
 2. In **Chat tools**, pick another role and backend. Open the invitation in another browser. Edit as Alex, then reconfirm as Sam. Switch backends and compare the same event versions. The backend selector preserves the shared workspace.
 3. In **Five replies to review**, use one bulk action. Editing the premise again invalidates the previous confirmation.
 4. Use **Compare all** to check whether each homeserver has received the same events. If a remote edit is still in transit, compare again after a few seconds. Open **Inspector** to see the selected role's Matrix ID and revision references.
@@ -18,13 +20,13 @@ Open [the lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. 
 
 ## How the demo shares rooms
 
-Each application caches the workspace directory in its application database. It can rebuild the directory from Matrix membership and room state. The [three Synapse homeservers](synapse/README.md) exchange signed events over private TLS connections on one guest. They accept federation only from each other. The public gateway exposes a limited set of demo operations, strips cookies and keeps Synapse and application-service credentials private.
+All three applications run [the packed TypeScript homeserver](native/README.md) with their own keys, application sessions, history and delivery queues. The host provisions fixed room membership. Each participant writes through their owning application. For example, Sam keeps a Meteor Matrix ID even when reading through Hono. A signed Matrix transaction carries the new event from Meteor directly to Fastify and Hono. Each server independently verifies and persists it. All three peer endpoints stay on the guest's loopback network. The gateway exposes a limited set of demo operations.
 
-The selected app reads history and sync updates through a local Matrix observer. Each role writes through its own homeserver using the package's server-side application-service client. For example, Sam keeps a Meteor Matrix ID even when reading the room through Hono. An edit travels from the author's homeserver to the other peers. The panel refreshes the room and computes which replies need review. The [embedded server](../../README.md) remains a separate option for local rooms with host-managed accounts.
+**Old invitations.** Rooms from the previous Synapse preview have separate identities and histories. Export a synthetic chat before cutover and import it to start a new native room. Replay assigns new IDs and timestamps. Old links display a fresh-start action. The [rollback procedure](deploy/README.md#operations) preserves the previous release and its stores.
 
 The deployed services set `MATRIX_LAB_PREPARE_SAMPLES=1`. Each app prepares one unclaimed workspace in advance and replaces it after use. A visitor gets a unique set of sample rooms. The app discards unclaimed samples more than one hour old, so a new link has at least 23 hours remaining. Imports always create separate rooms. Requests are queued per application, with up to four admitted at once. If the lab is busy, reopen an existing link or retry after a moment.
 
-**Matrix links expire 24 hours after creation. Expiration does not purge room history, accounts or cached data.** The browser receives a room-scoped, in-memory lab session valid for up to an hour. Reload a valid invitation to start a new session after a restart or expiry. The lab checks each room against a 500-event and 512 KiB budget before accepting a write.
+**Matrix links expire 24 hours after creation. Expiration does not purge room history, accounts or cached data.** The browser receives a room-scoped, in-memory lab session valid for up to an hour. Reload a valid invitation to start a new session after a restart or expiry. A workspace divides its 500-event budget equally among rooms. Each room also has a 512 KiB timeline limit.
 
 ## Test the private bridge
 
@@ -50,8 +52,10 @@ Run these commands in Bash from the repository root with Node 24.18. Set `MIEWEB
 ```sh
 # The optional full integration run needs Docker and the pinned sample chats.
 SUPERCHAT_SAMPLES="$MIEWEB_UI_PATH/examples/superchat-lab/samples.mjs" sh test/with-document-dbs.sh
-# Optional three-homeserver outage and recovery exercise in Docker.
-bash examples/public-lab/synapse/local.sh --verify
+# Native three-host outage and recovery exercise with Meteor and Docker.
+SUPERCHAT_SAMPLES="$MIEWEB_UI_PATH/examples/superchat-lab/samples.mjs" sh test/with-document-dbs.sh --native-three
+# Optional independent interoperability exercise only.
+bash test/interop/synapse.sh
 node examples/public-lab/parity-verify.mjs https://superchat-{hono,fastify,meteor}.os.mieweb.org
 node examples/public-lab/public-verify.mjs https://superchat-lab.os.mieweb.org /tmp/lab-check
 node examples/public-lab/ui-parity.mjs /tmp/shared-check
@@ -77,23 +81,6 @@ The script publishes the bundle and checksum as a [GitHub prerelease](https://gi
 
 ### Pull on the Linux guest
 
-Run the printed command from a trusted checkout of the deployment scripts. Only the command, source commit and checksum need to go through Manager. The guest downloads the bundle directly from GitHub over HTTPS. Use the digest from the build receipt, independently of the downloaded file.
+Run the command printed by the publisher as root on the existing lab guest. Only the command, source commit and checksums travel through Manager. The guest retrieves the pull script and archive from GitHub over HTTPS, checks both digests and verifies the embedded revision. It refuses to overwrite an existing release.
 
-```sh
-bash examples/public-lab/deploy/pull.sh "$REVISION" "$SHA256"
-cd "/opt/superchat-matrix/releases/$REVISION"
-bash examples/public-lab/synapse/install.sh
-bash activate.sh stage
-```
-
-The pull verifies the checksum before extraction, checks the embedded revision and refuses to replace an existing directory. Run the [Synapse installer](synapse/README.md#install-on-the-established-lab-guest) as root before staging. It starts or restarts the three homeservers and checks readiness. Both application services read `MATRIX_HOMESERVERS` from their systemd configuration, pointing to the private `/etc/superchat-synapse.json` file.
-
-Staging restarts the two application services on loopback. On an upgrade the existing gateway already points at those services. Wait for the services to become ready, then run the checks below. Enable the gateway only after the checks pass.
-
-```sh
-runuser -u superchat -- node examples/public-lab/parity-verify.mjs http://127.0.0.1:{4191,4192,4193}
-runuser -u superchat -- env MATRIX_TEST_BRIDGE=1 node examples/public-lab/parity-verify.mjs http://127.0.0.1:{4191,4192,4193}
-bash activate.sh enable
-```
-
-The gateway restarts with the additional routes. The old application, catalog and databases stay in place. Recheck all public URLs, the original lab and the browser tests. To undo a completed application switch, run `bash activate.sh rollback` from the new release. Synapse has a separate lifecycle. Preserve `/var/lib/superchat-synapse`, `/etc/superchat-synapse.json`, the application databases, host settings and previous release.
+The verified release runs `bash activate.sh deploy`. It checks each native listener and both of its peers, switches the gateway, disables the previous Synapse services and repeats a complete cross-server conversation with those services stopped. A failed cutover triggers rollback. See [guest checks and rollback](deploy/README.md) before starting. Repeat the four public URL checks and the browser tests after the local checks succeed.
