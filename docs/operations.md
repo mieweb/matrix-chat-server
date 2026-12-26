@@ -2,7 +2,9 @@
 
 Use synthetic conversations in an isolated installation. The offline drill
 verifies the host's signing identity before it returns a usable server.
-Federation, Matrix request signing and end-to-end encryption remain disabled.
+This offline drill leaves federation, Matrix request signing and end-to-end encryption disabled.
+The [native Fastify pilot](native-federation.md#configure-a-pair) has a separate
+signing binding and requires its own database and key backup checks.
 The host supplies accounts, access policy and push delivery. This pilot has no
 production release approval. See [compatibility](compatibility.md) and the
 [storage adapters](storage.md).
