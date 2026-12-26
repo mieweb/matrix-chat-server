@@ -1,3 +1,4 @@
+import { membershipPath } from './membership.js'
 import { historyPath } from './history.js'
 import { sharedRooms } from './shared-rooms.js'
 import { outbox, queuedIds } from './outbox.js'
@@ -23,6 +24,8 @@ export interface FederationOptions {
   deviceTypes?: readonly string[]
   /** Explicitly allow the host to install signed, fixed-membership v11 rooms. */
   rooms?: boolean
+  /** Separate opt-in for new invite-only rooms on pinned partner servers. */
+  dynamicMembership?: boolean
   /** Optional additional restriction on authorized peer history reads. */
   allowHistory?: (roomId: string, origin: string) => boolean | Promise<boolean>
 }
@@ -71,9 +74,20 @@ export function federation(
       throw new Error('Federation signing identity mismatch')
   }
 
+  if (config.dynamicMembership && config.rooms !== true)
+    throw new Error('Dynamic membership requires room federation')
   const shared =
     config.rooms === true
-      ? sharedRooms(name, storage, signer, peer, accounts.isActive, ready, push)
+      ? sharedRooms(
+          name,
+          storage,
+          signer,
+          peer,
+          accounts.isActive,
+          ready,
+          push,
+          config.dynamicMembership === true,
+        )
       : undefined
   function queue(destination: string) {
     const target = peer(destination)
@@ -129,8 +143,10 @@ export function federation(
       method === 'PUT' &&
       /^\/_matrix\/federation\/v1\/send\/([a-zA-Z0-9_.~-]{1,255})$/.exec(pathname)
     const history = shared && historyPath(method, pathname)
-    if (!history && !transaction && !(method === 'GET' && pathname === profilePath)) throw unknown()
-    const content = transaction ? await payload(request) : undefined
+    const change = shared?.dynamic && membershipPath(method, pathname)
+    if (!change && !history && !transaction && !(method === 'GET' && pathname === profilePath))
+      throw unknown()
+    const content = transaction || (change && method === 'PUT') ? await payload(request) : undefined
     const uri = request.url.slice(url.origin.length)
     const origin = authenticate(
       request.headers.get('authorization'),
@@ -141,6 +157,15 @@ export function federation(
       },
     )
     await ready()
+    if (shared?.dynamic && change) {
+      if (
+        change.action === 'send_join' &&
+        config.allowHistory &&
+        !config.allowHistory(change.id, origin)
+      )
+        throw denied()
+      return shared.dynamic.route(origin, change, searchParams, content)
+    }
     if (shared && history) {
       if (config.allowHistory && (await config.allowHistory(history.roomId, origin)) !== true)
         throw denied()
