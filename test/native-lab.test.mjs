@@ -137,3 +137,31 @@ async function checkOutage(t, config) {
   )
   assert.equal((await shared.json()).transport, 'bridge')
 }
+
+test('restart spaces out recovery reads and closing cancels remaining batches', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 })
+  const seen = []
+  const worker = delivery(
+    createMemoryStorage(),
+    (scope) => ({
+      federation: {
+        async flush() {
+          seen.push(scope)
+          return 0
+        },
+      },
+    }),
+    ['other'],
+  )
+  for (const scope of ['one', 'two', 'three', 'four', 'five'])
+    await worker.register(scope, Date.now() + 60000)
+  await worker.resume()
+  t.mock.timers.tick(1)
+  assert.deepEqual(seen, ['one', 'two'])
+  t.mock.timers.tick(249)
+  t.mock.timers.tick(1)
+  assert.deepEqual(seen, ['one', 'two', 'three', 'four'])
+  worker.close()
+  t.mock.timers.tick(32000)
+  assert.equal(seen.length, 4)
+})
