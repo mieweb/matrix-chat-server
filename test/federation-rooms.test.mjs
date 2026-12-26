@@ -22,7 +22,7 @@ function host(serverName, id) {
   return { serverName, id, signer, pin, user: '@' + id + ':' + serverName }
 }
 
-async function pair() {
+async function pair(allowHistory) {
   const alice = host('a.test', 'alice'),
     sam = host('b.test', 'sam')
   for (const h of [alice, sam]) {
@@ -35,7 +35,7 @@ async function pair() {
         serverName: h.serverName,
         storage,
         identity: { authenticate: (id) => ({ id }), isActive: (id) => id === h.id },
-        federation: { signer: h.signer, peers: [other.pin], rooms },
+        federation: { signer: h.signer, peers: [other.pin], rooms, allowHistory },
       })
     h.chat = h.start()
     h.api = h.chat.federation.rooms
@@ -344,7 +344,7 @@ function historyPeer(alice, sam, transform = (x) => x) {
     async () => true,
     async () => {},
   )
-  return { signed, repair: (room) => receiver.api.repair(room, alice.serverName) }
+  return { signed, receiver, repair: (room) => receiver.api.repair(room, alice.serverName) }
 }
 
 test('history requires a signed request from a joined peer, a specific room and bounded parameters', async () => {
@@ -427,4 +427,43 @@ test('backfill never exports erased text and requires the signed redaction befor
     'm.room.redaction',
   )
   assert.deepEqual(await sam.view(), [])
+})
+
+test('an asynchronous history policy must explicitly approve the signed reader', async () => {
+  const { alice, sam, room } = await pair(async () => false)
+  const id = await alice.send(text('Blocked'))
+  const uri =
+    '/_matrix/federation/v1/backfill/' +
+    encodeURIComponent(room) +
+    '?limit=1&v=' +
+    encodeURIComponent(id)
+  await historyPeer(alice, sam).signed(uri, 403)
+})
+
+test('a missing erased parent retrieves its proof from behind the blocked transaction', async () => {
+  const { alice, sam } = await pair()
+  const erased = await alice.send(text('Deleted'))
+  const next = await alice.send(text('Keep this'))
+  await alice.send({ redacts: erased }, 'm.room.redaction')
+  const [, child, redaction] = await alice.pending()
+  const { receiver } = historyPeer(alice, sam, (reply) => {
+    assert.ok(!JSON.stringify(reply).includes('Deleted'))
+    const stripped = reply.pdus?.find((e) => eventId(e) === erased)
+    if (stripped) stripped.untrustedExtension = 'Must not survive'
+    return reply
+  })
+  const receive = (pdu) =>
+    receiver.receive(alice.serverName, randomUUID(), {
+      origin: alice.serverName,
+      origin_server_ts: Date.now(),
+      pdus: [pdu],
+    })
+  assert.deepEqual(await receive(child), { pdus: { [next]: {} } })
+  assert.deepEqual(
+    (await sam.view()).map((row) => row.text),
+    ['Keep this'],
+  )
+  assert.ok(!(await sam.storage.read(sam.serverName + '/rooms')).data.includes('Must not survive'))
+  await receive(redaction)
+  assert.equal((await sam.timeline()).filter((e) => e.type === 'm.room.redaction').length, 1)
 })

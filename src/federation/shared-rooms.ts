@@ -179,11 +179,28 @@ export function sharedRooms(
     for (const [id, refs] of gaps) {
       const room = data.rooms.find((r) => r.id === id)!
       try {
-        result.push(
-          ...(await fetchHistory(id, peer(origin), pin, new Set(Object.keys(room.graph!.links)), [
-            ...refs,
-          ])),
+        const known = new Set(Object.keys(room.graph!.links))
+        const earlier = await fetchHistory(id, peer(origin), pin, known, [...refs])
+        result.push(...earlier)
+        const removed = new Set(
+          [...earlier, ...events]
+            .filter((e) => e.type === 'm.room.redaction')
+            .map((e) => e.content.redacts),
         )
+        // The proof for an erased parent can be behind this very transaction
+        // in the sender's FIFO. Pull the remaining signed branches so both
+        // the reference and its redaction can be authorized in one commit.
+        if (
+          earlier.some(
+            (e) =>
+              e.state_key === undefined &&
+              Object.keys(e.content).length === 0 &&
+              !removed.has(eventId(e)),
+          )
+        ) {
+          for (const event of earlier) known.add(eventId(event))
+          result.push(...(await fetchHistory(id, peer(origin), pin, known)))
+        }
       } catch {
         // Retain no partial changes or receipt. The original transaction can retry.
         requireRoom(false)

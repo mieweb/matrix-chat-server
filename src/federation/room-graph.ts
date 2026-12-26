@@ -3,7 +3,7 @@ import { MatrixError } from '../errors.js'
 import type { Content, Room, RoomEvent } from '../model.js'
 import { membership } from '../rooms.js'
 import { userParts } from './devices.js'
-import { clientEvent, countersignPdu, signPdu, verifyPdu, type Pdu } from './pdu.js'
+import { clientEvent, countersignPdu, redactedPdu, signPdu, verifyPdu, type Pdu } from './pdu.js'
 import type { Signer } from './signing.js'
 
 export interface Graph {
@@ -48,7 +48,7 @@ export function link(room: Room, pdu: Pdu, id: string) {
   pdus[id] = pdu
   if (pdu.type === 'm.room.redaction' && typeof pdu.content.redacts === 'string') {
     const target = pdus[pdu.content.redacts]
-    if (target) pdus[pdu.content.redacts] = { ...target, content: {} }
+    if (target) pdus[pdu.content.redacts] = redactedPdu(target)
   }
   graph.links[id] = { depth: pdu.depth, prev: pdu.prev_events, auth: pdu.auth_events }
   graph.heads = [...graph.heads.filter((head) => !pdu.prev_events.includes(head)), id]

@@ -134,6 +134,11 @@ function reference(event: Pdu) {
   }
 }
 
+// Drop unsigned annotations and extension fields as well as erased text.
+export function redactedPdu(event: Pdu): Pdu {
+  return { ...reference(event), signatures: event.signatures }
+}
+
 const digest = (value: unknown) => createHash('sha256').update(canonical(value)).digest()
 const contentHash = (value: PduInput) => digest(value).toString('base64').replace(/=+$/, '')
 
@@ -215,15 +220,13 @@ export function verifyPdu(
     // A scrubbed predecessor still carries its signed reference hash. The
     // history importer requires an authorized redaction in the same commit.
     if (
-      hashes.sha256 !== contentHash(input) &&
-      !(
-        allowScrubbedHistory &&
-        input.state_key === undefined &&
-        Object.keys(input.content).length === 0 &&
-        (input.type === 'm.room.message' || input.type === RECONFIRM)
-      )
+      allowScrubbedHistory &&
+      input.state_key === undefined &&
+      Object.keys(input.content).length === 0 &&
+      (input.type === 'm.room.message' || input.type === RECONFIRM)
     )
-      throw denied()
+      return redactedPdu(pdu)
+    if (hashes.sha256 !== contentHash(input)) throw denied()
     return pdu
   } catch (error) {
     if (error instanceof MatrixError) throw error

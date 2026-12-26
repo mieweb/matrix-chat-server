@@ -24,7 +24,7 @@ export interface FederationOptions {
   /** Explicitly allow the host to install signed, fixed-membership v11 rooms. */
   rooms?: boolean
   /** Optional additional restriction on authorized peer history reads. */
-  allowHistory?: (roomId: string, origin: string) => boolean
+  allowHistory?: (roomId: string, origin: string) => boolean | Promise<boolean>
 }
 
 const denied = () => new MatrixError(403, 'M_FORBIDDEN', 'Federation access denied')
@@ -142,7 +142,8 @@ export function federation(
     )
     await ready()
     if (shared && history) {
-      if (config.allowHistory && !config.allowHistory(history.roomId, origin)) throw denied()
+      if (config.allowHistory && (await config.allowHistory(history.roomId, origin)) !== true)
+        throw denied()
       return shared.history(origin, history.roomId, history.kind, searchParams)
     }
     if (transaction && content) {
