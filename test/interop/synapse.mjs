@@ -4,6 +4,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import Fastify from 'fastify'
+import { roomFixture } from './room.mjs'
 import { createMemoryStorage, createMatrixServer } from '@mieweb/matrix-chat-server'
 
 if (
@@ -43,6 +44,8 @@ const keys = await fetch('https://' + peer + '/_matrix/key/v2/server')
 assert.equal(keys.status, 200)
 const { verify_keys } = await keys.json()
 const [keyId] = Object.keys(verify_keys)
+const signer = { keyId: 'ed25519:native', privateKey: generateKeyPairSync('ed25519').privateKey }
+const pin = { serverName: peer, keyId, publicKey: verify_keys[keyId].key, ca: tls('ca.pem') }
 const chat = createMatrixServer({
   serverName,
   storage: createMemoryStorage(),
@@ -52,13 +55,15 @@ const chat = createMatrixServer({
   },
   federation: {
     deviceTypes: [type],
-    signer: { keyId: 'ed25519:native', privateKey: generateKeyPairSync('ed25519').privateKey },
-    peers: [{ serverName: peer, keyId, publicKey: verify_keys[keyId].key, ca: tls('ca.pem') }],
+    rooms: true,
+    signer,
+    peers: [pin],
     profile: (id, origin) =>
       id === 'alice' && origin === peer ? { displayname: 'Alice at Fastify' } : null,
   },
 })
 const app = Fastify({ https: { key: tls('fastify/tls.key'), cert: tls('fastify/tls.pem') } })
+const checkRoom = roomFixture({ app, serverName, signer, pin, remote, clientUrl: client })
 let fetchedKeys = false
 app.addHook('onRequest', async (req) => {
   if (req.url.startsWith('/_matrix/key/v2/server')) fetchedKeys = true
@@ -119,6 +124,7 @@ try {
     { type, sender: remote.user_id, content: { body: 'From Synapse' } },
   ])
   console.log('Both peers delivered signed transactions to the targeted devices through /sync.')
+  await checkRoom(chat, local)
 } finally {
   await app.close()
 }

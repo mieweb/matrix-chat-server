@@ -1,20 +1,18 @@
+import type { federation } from './federation/index.js'
 import type { devices } from './federation/devices.js'
+import { roomStore, type State } from './room-store.js'
 import { createHash } from 'node:crypto'
 import { RECONFIRM, validReconfirmation } from './revisions.js'
-import { recordNotices, delivery, type NoticeRow } from './notifications.js'
+import { recordNotices, delivery } from './notifications.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { filters } from './filters.js'
 import { clientSetup } from './client-setup.js'
 import { MatrixError } from './errors.js'
 import { handleRoom, membership, roomState } from './rooms.js'
 import { payload } from './request.js'
-import type { Content, RoomData, RoomEvent } from './model.js'
+import type { Content, RoomEvent } from './model.js'
 import type { Options } from './index.js'
 
-export interface State extends RoomData {
-  notices?: NoticeRow[]
-  positions: Record<string, number>
-}
 type Resolve = (headers: Headers) => Promise<{ user_id: string; device_id: string }>
 type Allowed = (method: string, path: string[]) => Promise<boolean>
 const denied = () => new MatrixError(403, 'M_FORBIDDEN', 'Access denied')
@@ -146,16 +144,12 @@ async function sync(
 
 export function timeline<S>(
   options: Options<S>,
-  resolve: Resolve,
-  inbox?: ReturnType<typeof devices>,
+  { resolve, isActive }: { resolve: Resolve; isActive: (id: string) => Promise<boolean> },
+  native?: ReturnType<typeof federation>,
 ) {
   const { serverName, identity, storage } = options
-  const key = serverName + '/rooms'
-  async function read() {
-    const row = await storage.read(key)
-    const data: State = row ? JSON.parse(row.data) : { rooms: [], transactions: {}, positions: {} }
-    return { data, version: row?.version ?? 0 }
-  }
+  const inbox = native?.devices
+  const { key, read, commit } = roomStore(serverName, storage)
   const route = async (request: Request, url: URL) => {
     const { method, headers, signal } = request
     const path = segments(url.pathname)
@@ -209,6 +203,8 @@ export function timeline<S>(
             joined_rooms.push(room.id)
         return { joined_rooms }
       }
+      if (method === 'PUT' && data.rooms.some((r) => r.graph && r.id === path[1]))
+        await native?.api.ready()
       const result = handleRoom({
         data,
         method,
@@ -219,6 +215,7 @@ export function timeline<S>(
         deviceId,
         serverName,
         now: Date.now(),
+        signEvent: native?.shared?.signEvent,
         validateEvent,
       })
       if (result === undefined) throw new MatrixError(404, 'M_UNRECOGNIZED', 'Unknown endpoint')
@@ -230,16 +227,13 @@ export function timeline<S>(
       for (const event of added) {
         if (event.type === 'm.room.member' && event.content.membership === 'invite') {
           const id = event.state_key!.slice(1).split(':')[0]
-          if (!(await identity.isActive(id))) throw denied()
+          if (!(await isActive(id))) throw denied()
         }
         data.positions[event.event_id] = version + 1
-        await recordNotices(data, event, options.push)
+        await recordNotices(data, event, serverName, options.push)
       }
-      const text = JSON.stringify(data)
-      if (Buffer.byteLength(text) > 8 * 1024 * 1024)
-        throw new MatrixError(507, 'M_RESOURCE_LIMIT_EXCEEDED', 'Pilot room store is full')
       await resolve(headers)
-      if (await storage.compareAndSwap(key, version, text)) return result
+      if (await commit(data, version)) return result
       // Only a definite CAS loss may retry. Re-evaluate both host policy and
       // membership, preserving the original event references and transaction.
       if (++conflicts >= 12)
@@ -247,5 +241,5 @@ export function timeline<S>(
       await delay(conflicts * 2, undefined, { signal })
     }
   }
-  return { route, deliverPending: delivery(options, key, read) }
+  return { route, deliverPending: delivery(options, key, read, isActive) }
 }

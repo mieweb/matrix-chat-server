@@ -1,3 +1,7 @@
+import { sharedRooms } from './shared-rooms.js'
+import { outbox } from './outbox.js'
+import { eventId } from './pdu.js'
+import type { PushHook } from '../notifications.js'
 import { MatrixError } from '../errors.js'
 import type { sessions } from '../identity.js'
 import type { Storage } from '../storage.js'
@@ -16,6 +20,8 @@ export interface FederationOptions {
   profile?: (localId: string, origin: string) => Profile | null | Promise<Profile | null>
   /** Optional test subset. Allow only explicitly named application events. */
   deviceTypes?: readonly string[]
+  /** Explicitly allow the host to install signed, fixed-membership v11 rooms. */
+  rooms?: boolean
 }
 
 const denied = () => new MatrixError(403, 'M_FORBIDDEN', 'Federation access denied')
@@ -35,6 +41,7 @@ export function federation(
   storage: Storage,
   accounts: Pick<ReturnType<typeof sessions>, 'isActive' | 'activeUntil'>,
   config: FederationOptions,
+  push?: PushHook,
 ) {
   if (!config || !Array.isArray(config.peers) || !config.peers.length || !config.signer)
     throw new Error('Expected a signing identity and explicit federation peers')
@@ -61,7 +68,41 @@ export function federation(
       throw new Error('Federation signing identity mismatch')
   }
 
-  const device = devices(storage, name, config.deviceTypes ?? [], peer, accounts.activeUntil, ready)
+  const shared =
+    config.rooms === true
+      ? sharedRooms(name, storage, signer, peer, accounts.isActive, ready, push)
+      : undefined
+  function queue(destination: string) {
+    const target = peer(destination)
+    return outbox(storage, name, destination, async (id, body) => {
+      const pdu = Array.isArray(body.pdus) && body.pdus[0]
+      if (pdu ? !shared : !Array.isArray(body.edus) || !device.allows(body.edus[0]?.content?.type))
+        throw denied()
+      const reply = await target.signed('/_matrix/federation/v1/send/' + id, body)
+      const receipts = reply.pdus
+      const invalidReceipt = () => new MatrixError(502, 'M_UNKNOWN', 'Invalid federation receipt')
+      if (
+        !receipts ||
+        typeof receipts !== 'object' ||
+        Array.isArray(receipts) ||
+        Object.keys(receipts).length !== (pdu ? 1 : 0)
+      )
+        throw invalidReceipt()
+      if (pdu) {
+        const result = (receipts as Record<string, unknown>)[eventId(pdu)]
+        if (!result || typeof result !== 'object' || Array.isArray(result) || 'error' in result)
+          throw invalidReceipt()
+      }
+    })
+  }
+  const device = devices(
+    storage,
+    name,
+    config.deviceTypes ?? [],
+    queue,
+    accounts.activeUntil,
+    ready,
+  )
   async function verifyPeer(destination: string) {
     await ready()
     await peer(destination).verifyPeer()
@@ -96,7 +137,11 @@ export function federation(
       },
     )
     await ready()
-    if (transaction && content) return device.receive(origin, transaction[1], content)
+    if (transaction && content) {
+      if (shared && Array.isArray(content.pdus) && content.pdus.length)
+        return shared.receive(origin, transaction[1], content)
+      return device.receive(origin, transaction[1], content)
+    }
     if (
       !config.profile ||
       searchParams.getAll('user_id').length !== 1 ||
@@ -115,12 +160,20 @@ export function federation(
       ready,
       verifyPeer,
       queryProfile,
+      rooms: shared?.api,
       async flush(destination: string) {
         await ready()
-        return device.flush(destination)
+        const pending = queue(destination)
+        // Drain the existing FIFO before copying more work. Full queues
+        // must always be able to make progress after reconnecting.
+        const sent = await pending.flush()
+        if (!shared || sent >= 50) return sent
+        await shared.transfer(destination, pending)
+        return sent + (await pending.flush(50 - sent))
       },
     },
     route,
+    shared,
     devices: enabled ? device : undefined,
   }
 }

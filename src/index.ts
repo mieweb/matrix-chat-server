@@ -34,8 +34,8 @@ export function createMatrixServer<Session>(options: Options<Session>) {
   const federation =
     config === false || config === undefined
       ? undefined
-      : nativeFederation(serverName, storage, auth, config)
-  const rooms = timeline(options, auth.resolve, federation?.devices)
+      : nativeFederation(serverName, storage, auth, config, options.push)
+  const rooms = timeline(options, auth, federation)
   async function handle(request: Request): Promise<Response> {
     try {
       const url = new URL(request.url)

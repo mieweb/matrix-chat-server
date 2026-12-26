@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto'
+import type { Pdu } from './pdu.js'
+import { createHash, randomUUID } from 'node:crypto'
 import { MatrixError } from '../errors.js'
 import type { Storage } from '../storage.js'
 
@@ -39,10 +40,10 @@ export function outbox(
     throw new MatrixError(503, 'M_UNKNOWN', 'Concurrent federation writes, retry later')
   }
 
-  async function enqueue(id: string, edu: Record<string, unknown>) {
+  async function append(id: string, pdus: Pdu[], edus: Record<string, unknown>[]) {
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(id))
       throw new MatrixError(400, 'M_INVALID_PARAM', 'Invalid federation transaction ID')
-    const body = JSON.stringify({ origin, origin_server_ts: Date.now(), pdus: [], edus: [edu] })
+    const body = JSON.stringify({ origin, origin_server_ts: Date.now(), pdus, edus })
     if (Buffer.byteLength(body) > 65536)
       throw new MatrixError(413, 'M_TOO_LARGE', 'Federation transaction exceeds 64 KiB')
     await update((queue) => {
@@ -57,9 +58,9 @@ export function outbox(
     })
   }
 
-  async function flush() {
+  async function flush(limit = 50) {
     let sent = 0
-    while (sent < 50) {
+    while (sent < limit) {
       const owner = randomUUID()
       const next = await update(({ pending }) => {
         const head = pending.find(forPeer)
@@ -89,5 +90,16 @@ export function outbox(
     return sent
   }
 
-  return { enqueue, flush }
+  return {
+    enqueue: (id: string, edu: Record<string, unknown>) => append(id, [], [edu]),
+    enqueueRoom: (eventId: string, pdu: Pdu) => {
+      // Device transaction IDs have length 32. Reserve length 31 for PDUs.
+      const id = createHash('sha256')
+        .update(JSON.stringify([destination, eventId]))
+        .digest('base64url')
+        .slice(0, 31)
+      return append(id, [pdu], [])
+    },
+    flush,
+  }
 }

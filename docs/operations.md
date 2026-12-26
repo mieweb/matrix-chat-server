@@ -25,7 +25,7 @@ production release approval. See [compatibility](compatibility.md) and the
 ## Capture a consistent backup
 
 Preserve every key, version and value. The `/rooms` record includes all rooms,
-events, transaction IDs, sync positions and review deliveries. The `/session/`
+events, transaction IDs, sync positions and review deliveries. In shared rooms it also contains predecessor links, room receipts and pending sends. Preserve the `/federation/` records with it, including the queued transactions and signing identity. The `/session/`
 and `/account/` records include device sessions, revocation generations and
 retired IDs. Keep the `/filter/` records so returning devices can reuse saved
 timeline limits. A chat replay cannot restore this state.

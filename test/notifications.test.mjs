@@ -96,3 +96,11 @@ test('bulk confirmation binds the authenticated author to the reviewed revisions
   assert.ok(accepted.event_id)
   assert.deepEqual(await read(), ['current', 'needs_review', 'needs_review', 'needs_review'])
 })
+
+test('permanent retirement cancels a pending push even with a permissive identity callback', async () => {
+  const deliveries = []
+  const { chat, other } = await scenario((n) => deliveries.push(n))
+  await chat.revokeUser('sam', { retire: true })
+  assert.equal(await other.deliverPending(), 0)
+  assert.deepEqual(deliveries, [])
+})
