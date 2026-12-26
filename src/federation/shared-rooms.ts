@@ -1,4 +1,4 @@
-import { dynamicMembership } from './membership.js'
+import { dynamicMembership, pendingWithdrawal } from './membership.js'
 import {
   applyMembership,
   member,
@@ -364,11 +364,13 @@ export function sharedRooms(
     const fingerprint = digest(events.map(eventId))
     const { data: snapshot } = await store.read()
     const previous = snapshot.roomReceipts?.[receipt]
-    const batch = previous
-      ? []
-      : [...(await predecessors(snapshot, origin, events)), ...events].sort(
-          (a, b) => a.depth - b.depth,
-        )
+    const withdrawal = dynamic && pendingWithdrawal(snapshot, origin, events)
+    const batch =
+      previous || withdrawal
+        ? []
+        : [...(await predecessors(snapshot, origin, events)), ...events].sort(
+            (a, b) => a.depth - b.depth,
+          )
     await store.update(async (data, position) => {
       const receipts = (data.roomReceipts ??= {})
       if (receipts[receipt]) {
@@ -378,6 +380,13 @@ export function sharedRooms(
       if (Object.keys(receipts).length >= 1024)
         throw new MatrixError(507, 'M_RESOURCE_LIMIT_EXCEEDED', 'Room receipt store is full')
       receipts[receipt] = fingerprint
+      if (withdrawal) {
+        // A competing successful join or a new invitation must win the CAS.
+        const current = pendingWithdrawal(data, origin, events)
+        requireRoom(current)
+        data.invitations = data.invitations!.filter((entry) => entry !== current)
+        return true
+      }
       for (const pdu of events)
         requireSender(
           data.rooms.find((r) => r.id === pdu.room_id),
