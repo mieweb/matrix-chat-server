@@ -60,8 +60,14 @@ Panel rows keep the original ISO send time in `time`, the latest edit time in `e
 
 After a validated edit, `affectedAuthors(roomId, events, editId)` returns distinct affected author IDs, excluding the editor. Intersect them with current permissions and subscriptions before delivery. Deduplicate by room, edit event and recipient across retries. Keep the queue and notifications private. Only the reply and review evidence belong in the room.
 
+## Review across servers
+
+In [shared version 11 rooms](native-federation.md#share-a-room-between-two-applications), both hosts keep the original, its replacements and the reply author's signed confirmations. The receiving host checks the confirmation against the events in its predecessor history. A confirmation can be valid for what Sam saw while disconnected and still be stale when both sides reconnect. Recompute every visible badge against the merged history before showing consent. A concurrent redaction can make a previous confirmation unverifiable. Keep the event in the graph so later messages can arrive, and never restore deleted wording to validate it.
+
+Standard Matrix clients can send text and replies without either SuperChat extension. Show an unrecorded reply context as **Context unknown**. An ordinary recipient can read the original messages and replacements but needs SuperChat-aware rendering to show review status and actions.
+
 ## Deliver private notifications
 
-An affected author sees a private `org.mieweb.superchat.review` event in the account data of a sync response. The room timeline contains no private delivery information. Deduplicate between full syncs by edit ID.
+Each server queues notices only for its own affected authors. An affected author sees a private `org.mieweb.superchat.review` event in the account data of a sync response. The room timeline contains no private delivery information. Deduplicate between full syncs by edit ID.
 
 Optionally supply `push.subscribed(userId, roomId)` and `push.deliver(notice)`. The subscriber lookup must be read-only because a conflicting write can repeat it. Call `await chat.deliverPending()` from the host's scheduled worker. A drain attempts at most 50 queued recipients. Access and subscription are checked again before sending. A failed attempt is reclaimable after 30 seconds. A crash after delivery can lose the acknowledgement, so the receiver must deduplicate by `notice.deliveryId`. The test sink demonstrates this contract. Device push providers remain host integrations.

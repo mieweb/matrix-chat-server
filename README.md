@@ -2,9 +2,9 @@
 
 Run a local Matrix client API on an application's existing HTTP listener. The host owns accounts and the call that exchanges an authenticated session for a device token. The package is an unpublished TypeScript pilot. Use synthetic accounts and conversations only.
 
-**[Native TypeScript federation](docs/native-federation.md)** is available as an opt-in Fastify and ChimeraDB pilot. Two installations can verify signed keys, query public profiles and deliver messages to individual devices. Run `sh test/with-document-dbs.sh --native` after `npm ci`. The native server uses Node built-ins and the application's existing storage, without a separate homeserver process.
+**[Native TypeScript federation](docs/native-federation.md)** is available as an opt-in Fastify and ChimeraDB pilot. Two installations can exchange [room messages, edits and reconfirmations](docs/native-federation.md#share-a-room-between-two-applications), verify signed keys, query public profiles and deliver messages to individual devices. Run `sh test/with-document-dbs.sh --native` after `npm ci`. The native server uses Node built-ins and the application's existing storage, without a separate homeserver process.
 
-Rooms created by `createMatrixServer` remain local. The [public demonstration from #16](examples/public-lab/README.md) still uses three Synapse homeservers for shared room history. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks the native room implementation.
+Client-created rooms remain local. Host-approved shared rooms use signed Matrix version 11 events and fixed membership. The [public demonstration from #16](examples/public-lab/README.md) still uses three Synapse homeservers for shared room history. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks dynamic membership, backfill and the rollout to the three hosts.
 
 ## Run the Fastify example
 
