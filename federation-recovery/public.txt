@@ -1,0 +1,42 @@
+Public verification at os.mieweb.org, 2026-12-26 UTC
+Release ae659e275c9590139df3b6d4d38de67224a3ad84
+Digest 915294245b60ba1a4ef59edcd2c26a3d9a8f696bac657d73e8c83707cfea5ad4
+
+Each test used fresh, independent browser sessions on Fastify, Hono and Meteor.
+
+node examples/public-lab/network-verify.mjs
+Meteor accepted a local reconfirmation and reply while Fastify and Hono exchanged an edit and reply.
+All three histories matched. Both stale replies needed review, the post-edit reply stayed current and one new confirmation reached every host.
+Meteor recovered one missing edit with empty queues. Its older confirmations required review. A second check added no events.
+All three queues drained. No browser or HTTP errors.
+
+node examples/public-lab/membership-verify.mjs
+Fastify created the test room. Meteor joined, left, rejoined and reported revoked access. Hono saw each membership change.
+Concurrent leave and removal resolved to kick in each browser. Meteor denied Sam access.
+The sample chat remained unchanged on all three servers. No browser or HTTP errors.
+
+Routes and matching panel SHA-256
+200 lab /
+200 lab /api/config
+200 lab /matrix/
+200 lab /_matrix/client/versions
+200 https://superchat-lab.os.mieweb.org/matrix/panel.js bf26a2e8809756c7c1e4ce1f933c4dacb6138e3e980156f8e5f269e06486f935
+lab rejected internal, missing workspace and cross-origin simulation requests
+200 hono /
+200 hono /api/config
+200 hono /matrix/
+200 hono /_matrix/client/versions
+200 https://superchat-hono.os.mieweb.org/matrix/panel.js bf26a2e8809756c7c1e4ce1f933c4dacb6138e3e980156f8e5f269e06486f935
+hono rejected internal, missing workspace and cross-origin simulation requests
+200 fastify /
+200 fastify /api/config
+200 fastify /matrix/
+200 fastify /_matrix/client/versions
+200 https://superchat-fastify.os.mieweb.org/matrix/panel.js bf26a2e8809756c7c1e4ce1f933c4dacb6138e3e980156f8e5f269e06486f935
+fastify rejected internal, missing workspace and cross-origin simulation requests
+200 meteor /
+200 meteor /api/config
+200 meteor /matrix/
+200 meteor /_matrix/client/versions
+200 https://superchat-meteor.os.mieweb.org/matrix/panel.js bf26a2e8809756c7c1e4ce1f933c4dacb6138e3e980156f8e5f269e06486f935
+meteor rejected internal, missing workspace and cross-origin simulation requests

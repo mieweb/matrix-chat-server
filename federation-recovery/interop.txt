@@ -1,0 +1,16 @@
+Isolated Synapse 1.167.1 reference, ae659e275c9590139df3b6d4d38de67224a3ad84
+npm run build && bash test/interop/synapse.sh
+
+Fastify → Synapse passed. Synapse fetched native keys and accepted a signed profile query.
+Synapse → Fastify passed. Native TypeScript accepted Synapse’s signed profile query.
+Both peers delivered signed transactions to the targeted devices through /sync.
+Synapse created a private v11 room and accepted the test fixture’s signed join.
+matrix-js-sdk exchanged plain text and a standard reply. Both histories preserve unknown revision context after the edit.
+Fastify ↔ Synapse passed. Both clients read the same message, reply, edit, reconfirmation and redaction in each direction.
+Synapse withheld both an unauthorized removal and a message delayed until after the sender was removed.
+TypeScript and Synapse agree on invite withdrawal versus acceptance
+TypeScript and Synapse agree on self-leave versus moderator removal
+TypeScript and Synapse agree on independent membership changes
+TypeScript and Synapse agree on equal time removals
+TypeScript and Synapse agree on new invitation after removal
+TypeScript and Synapse agree on three branches and a superseded invite
