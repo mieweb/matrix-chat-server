@@ -48,7 +48,7 @@ For an explicit rollback, run `bash activate.sh rollback` in the active release 
 
 Each application checks for pending deliveries in two workspaces at a time. Idle workspaces skip the two destination workers. A failed read still starts recovery, and a second attempt after 31 seconds covers transactions leased by the previous process. New messages schedule delivery independently of the startup scan.
 
-The Fastify preview uses a six-connection application pool. For the string IDs in its dedicated ChimeraDB collection, it uses a singleton `$in` filter and verifies the returned ID. This reduces JSON comparisons on ChimeraDB 0.1.0. It still scans the collection. Writes keep their original version checks. Per-event records increase the number of rows. Monitor restart time and establish a retention policy for expired workspaces.
+The Fastify preview uses a six-connection application pool. For the string IDs in its dedicated ChimeraDB collection, it uses a singleton `$in` filter and verifies the returned ID. This reduces JSON comparisons on ChimeraDB 0.1.0. It still scans the collection. The Fastify lab sequences inserts and updates on its shared collection because independent workspaces compete for ChimeraDB’s oplog clock. Reads can proceed in parallel. Writes keep their original version checks across processes. A lost acknowledgement is reported to the caller. On retry, the membership exercise looks up its single room through the creator’s authenticated client before attempting another creation. Per-event records increase the number of rows. Monitor restart time and establish a retention policy for expired workspaces.
 
 ## Event storage upgrades
 
