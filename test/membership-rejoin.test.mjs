@@ -81,3 +81,28 @@ test('only the original resident can withdraw its exact pending join', async (t)
   assert.equal(await alice.flush(sam), 1)
   assert.deepEqual(await sam.api.invites(sam.user), [])
 })
+
+test('a verified kick clears only the unanswered join on a server with another resident', async (t) => {
+  const [alice, sam] = await membershipHosts(t)
+  const other = '@other:' + sam.serverName
+  const id = await alice.api.create(alice.user)
+  await alice.api.invite(id, alice.user, other)
+  await sam.api.join(id, other)
+  await alice.api.invite(id, alice.user, sam.user)
+  alice.drop = '/v2/send_join/'
+  await assert.rejects(sam.api.join(id, sam.user), { status: 502 })
+  await alice.api.kick(id, alice.user, sam.user)
+  assert.equal(await alice.flush(sam), 3)
+  sam.start()
+  assert.deepEqual(await sam.api.invites(sam.user), [])
+  const room = 'rooms/' + encodeURIComponent(id) + '/'
+  await sam.request(room + 'messages?dir=f', 'GET', undefined, 403)
+  await sam.signed(alice, history(id))
+  await alice.api.invite(id, alice.user, sam.user)
+  const waiting = (await sam.request('sync')).rooms
+  assert.ok(waiting.invite[id])
+  assert.equal(waiting.join[id], undefined)
+  await sam.api.join(id, sam.user)
+  await alice.flush(sam)
+  assert.equal((await sam.request(room + 'members?membership=join')).chunk.length, 3)
+})

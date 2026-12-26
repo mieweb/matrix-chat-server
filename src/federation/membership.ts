@@ -43,20 +43,10 @@ function invitation(data: State, id: string, user: string) {
   return data.invitations?.find((i) => i.invite.room_id === id && i.invite.state_key === user)
 }
 
-// A send_join acknowledgement can be lost before the invited server has a
-// room graph. A subsequent kick makes backfill unavailable by design. Only
-// withdraw that pending decision. Never install an event or grant access
-// using this shortcut. Both signatures have already been verified by receive.
-export function pendingWithdrawal(data: State, origin: string, events: Pdu[]) {
-  const [event] = events
-  if (
-    events.length !== 1 ||
-    event.type !== member ||
-    event.content.membership !== 'leave' ||
-    !event.state_key ||
-    userParts(event.sender).server !== origin
-  )
-    return
+// Bind cancellation to this exact invitation and signed response. An old
+// removal cannot erase a subsequent decision for the same user.
+export function withdrawnJoin(data: State, event: Pdu) {
+  if (event.type !== member || event.content.membership !== 'leave' || !event.state_key) return
   const pending = invitation(data, event.room_id, event.state_key)
   const reply = pending?.reply
   if (
@@ -70,13 +60,25 @@ export function pendingWithdrawal(data: State, origin: string, events: Pdu[]) {
     !event.auth_events.includes(eventId(reply))
   )
     return
+  return pending
+}
+
+// A send_join acknowledgement can be lost before the invited server has a
+// room graph. A subsequent kick makes backfill unavailable by design. Only
+// withdraw that pending decision. Never install an event or grant access
+// using this shortcut. Both signatures have already been verified by receive.
+export function pendingWithdrawal(data: State, origin: string, events: Pdu[]) {
+  const [event] = events
+  if (events.length !== 1 || userParts(event.sender).server !== origin) return
+  const pending = withdrawnJoin(data, event)
+  if (!pending?.reply) return
   // On a resident host normal authorization must process the kick for the
   // other accounts. The special case only covers an uninstalled join.
   const room = data.rooms.find((r) => r.id === event.room_id)
   if (
     room &&
     (!room.graph?.dynamic ||
-      room.graph.links[eventId(reply)] ||
+      room.graph.links[eventId(pending.reply)] ||
       resolvedState(room).some(
         (e) =>
           e.type === member &&

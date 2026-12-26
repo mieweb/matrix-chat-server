@@ -1,4 +1,4 @@
-import { dynamicMembership, pendingWithdrawal } from './membership.js'
+import { dynamicMembership, pendingWithdrawal, withdrawnJoin } from './membership.js'
 import {
   applyMembership,
   member,
@@ -174,6 +174,10 @@ export function sharedRooms(
       }
       installed++
       if (room.graph.softFailed?.[event.event_id]) continue
+      // A second account may already be resident. Its host processes the
+      // full graph first, then retires only the decision revoked by this kick.
+      const withdrawn = withdrawnJoin(data, pdu)
+      if (withdrawn) data.invitations = data.invitations!.filter((entry) => entry !== withdrawn)
       data.positions[event.event_id] = position
       await recordNotices(data, event, server, push)
     }
