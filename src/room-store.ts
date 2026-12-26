@@ -38,5 +38,9 @@ export function roomStore(serverName: string, storage: Storage) {
     }
     throw new MatrixError(503, 'M_UNKNOWN', 'Concurrent room writes, retry later')
   }
-  return { key, read, commit, update }
+  async function pending() {
+    if (events) return events.pending()
+    return (await read()).data.rooms.flatMap((room) => room.graph?.pending ?? [])
+  }
+  return { key, read, commit, update, pending }
 }

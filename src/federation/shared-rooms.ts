@@ -402,10 +402,7 @@ export function sharedRooms(
     return { pdus: Object.fromEntries(events.map((pdu) => [eventId(pdu), {}])) }
   }
   async function pending() {
-    const { data } = await store.read()
-    return data.rooms.flatMap((room) =>
-      (room.graph?.pending ?? []).map((tx) => roomTransactionId(tx.destination, tx.eventId)),
-    )
+    return (await store.pending()).map((tx) => roomTransactionId(tx.destination, tx.eventId))
   }
   return { api, signEvent, receive, transfer, pending, history, dynamic }
 }

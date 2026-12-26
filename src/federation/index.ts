@@ -1,3 +1,5 @@
+import { identityCheck } from './restore.js'
+import { requestLimits, type FederationLimits } from './limits.js'
 import { membershipPath } from './membership.js'
 import { historyPath } from './history.js'
 import { sharedRooms } from './shared-rooms.js'
@@ -17,7 +19,11 @@ const fields = ['displayname', 'avatar_url', 'm.tz'] as const
 type Profile = Partial<Record<(typeof fields)[number], string>>
 export interface FederationOptions {
   signer: Signer
+  /** Reject a missing public binding after initial provisioning. */
+  requireExistingIdentity?: boolean
   peers: readonly Peer[]
+  /** Local request budgets and an optional cross-worker admission check. */
+  limits?: FederationLimits
   /** Explicitly select the public profile fields this partner may see. */
   profile?: (localId: string, origin: string) => Profile | null | Promise<Profile | null>
   /** Optional test subset. Allow only explicitly named application events. */
@@ -51,6 +57,22 @@ export function federation(
 ) {
   if (!config || !Array.isArray(config.peers) || !config.peers.length || !config.signer)
     throw new Error('Expected a signing identity and explicit federation peers')
+  const limits = requestLimits(config.limits)
+  const { allowHistory, profile } = config
+  if (
+    (allowHistory !== undefined && typeof allowHistory !== 'function') ||
+    (profile !== undefined && typeof profile !== 'function')
+  )
+    throw new Error('Invalid federation access policy')
+  async function checkHistory(room: string, origin: string) {
+    if (!allowHistory) return
+    try {
+      if ((await allowHistory.call(config, room, origin)) === true) return
+    } catch {
+      // Never reflect exceptions from a host permission service.
+    }
+    throw denied()
+  }
   const signer = { ...config.signer }
   const key = publicKey(signer)
   const peers = new Map<string, ReturnType<typeof connection>>()
@@ -63,16 +85,13 @@ export function federation(
     if (!target) throw denied()
     return target
   }
-  // Never place private key material in the room store. Refuse a new
-  // signing identity after a restore unless rotation was explicitly handled.
-  const binding = name + '/federation/identity'
-  const expected = JSON.stringify({ keyId: signer.keyId, publicKey: key })
-  async function ready() {
-    const row = await storage.read(binding)
-    if (!row && (await storage.compareAndSwap(binding, 0, expected))) return
-    if ((row ?? (await storage.read(binding)))?.data !== expected)
-      throw new Error('Federation signing identity mismatch')
-  }
+  const { requireExistingIdentity = false } = config
+  const ready = identityCheck(
+    name,
+    storage,
+    { keyId: signer.keyId, publicKey: key },
+    requireExistingIdentity,
+  )
 
   if (config.dynamicMembership && config.rooms !== true)
     throw new Error('Dynamic membership requires room federation')
@@ -132,13 +151,18 @@ export function federation(
   }
   async function route(request: Request, url: URL) {
     const { method } = request
+    const header = request.headers.get('authorization')
+    const uri = request.url.slice(url.origin.length)
+    if (Buffer.byteLength(uri) > 8192 || Buffer.byteLength(header ?? '') > 4096)
+      throw new MatrixError(413, 'M_TOO_LARGE', 'Federation request metadata too large')
     const { pathname, searchParams } = url
-    if (method === 'GET' && pathname === serverKeyPath) {
-      await ready()
-      return serverKeys(name, signer, Date.now() + 24 * 60 * 60 * 1000)
-    }
+    if (method === 'GET' && pathname === serverKeyPath)
+      return limits.public(async () => {
+        await ready()
+        return serverKeys(name, signer, Date.now() + 24 * 60 * 60 * 1000)
+      })
     if (method === 'GET' && pathname === '/_matrix/federation/v1/version')
-      return { server: { name: 'mieweb-matrix-chat-server' } }
+      return limits.public(async () => ({ server: { name: 'mieweb-matrix-chat-server' } }))
     const transaction =
       method === 'PUT' &&
       /^\/_matrix\/federation\/v1\/send\/([a-zA-Z0-9_.~-]{1,255})$/.exec(pathname)
@@ -147,49 +171,56 @@ export function federation(
     if (!change && !history && !transaction && !(method === 'GET' && pathname === profilePath))
       throw unknown()
     const content = transaction || (change && method === 'PUT') ? await payload(request) : undefined
-    const uri = request.url.slice(url.origin.length)
     const origin = authenticate(
-      request.headers.get('authorization'),
+      header,
       { method, uri, destination: name, content },
       (server, id) => {
         const remote = peers.get(server)
         return remote?.keyId === id ? remote.publicKey : undefined
       },
     )
-    await ready()
-    if (shared?.dynamic && change) {
+    const operation = transaction
+      ? 'transaction'
+      : history
+        ? 'history'
+        : change
+          ? 'membership'
+          : 'profile'
+    return limits.signed(origin, operation, async () => {
+      await ready()
+      if (shared?.dynamic && change) {
+        if (change.action === 'send_join') await checkHistory(change.id, origin)
+        return shared.dynamic.route(origin, change, searchParams, content)
+      }
+      if (shared && history) {
+        await checkHistory(history.roomId, origin)
+        return shared.history(origin, history.roomId, history.kind, searchParams)
+      }
+      if (transaction && content) {
+        if (shared && Array.isArray(content.pdus) && content.pdus.length)
+          return shared.receive(origin, transaction[1], content)
+        return device.receive(origin, transaction[1], content)
+      }
       if (
-        change.action === 'send_join' &&
-        config.allowHistory &&
-        (await config.allowHistory(change.id, origin)) !== true
+        !profile ||
+        searchParams.getAll('user_id').length !== 1 ||
+        searchParams.getAll('field').length > 1
       )
         throw denied()
-      return shared.dynamic.route(origin, change, searchParams, content)
-    }
-    if (shared && history) {
-      if (config.allowHistory && (await config.allowHistory(history.roomId, origin)) !== true)
-        throw denied()
-      return shared.history(origin, history.roomId, history.kind, searchParams)
-    }
-    if (transaction && content) {
-      if (shared && Array.isArray(content.pdus) && content.pdus.length)
-        return shared.receive(origin, transaction[1], content)
-      return device.receive(origin, transaction[1], content)
-    }
-    if (
-      !config.profile ||
-      searchParams.getAll('user_id').length !== 1 ||
-      searchParams.getAll('field').length > 1
-    )
+      const { id, server } = userParts(searchParams.get('user_id'))
+      if (server !== name || !(await accounts.isActive(id))) throw denied()
+      try {
+        const record = await profile.call(config, id, origin)
+        if (record) return publicFields(record, searchParams.get('field'))
+      } catch {
+        // Treat unavailable profile information the same as a private record.
+      }
       throw denied()
-    const { id, server } = userParts(searchParams.get('user_id'))
-    if (server !== name || !(await accounts.isActive(id))) throw denied()
-    const record = await config.profile(id, origin)
-    if (!record) throw denied()
-    return publicFields(record, searchParams.get('field'))
+    })
   }
   const enabled = config.deviceTypes?.length
   return {
+    beforeRecovery: requireExistingIdentity ? ready : undefined,
     api: {
       ready,
       verifyPeer,
@@ -198,6 +229,7 @@ export function federation(
       // Count each outstanding delivery once, including a room event that
       // has been copied into the FIFO but not yet removed from the room.
       async pending() {
+        await ready()
         const staged = await shared?.pending()
         const ids = await queuedIds(storage, name)
         for (const id of staged ?? []) ids.add(id)

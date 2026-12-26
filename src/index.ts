@@ -1,6 +1,7 @@
 import { federation as nativeFederation, type FederationOptions } from './federation/index.js'
 export type { FederationOptions } from './federation/index.js'
 export type { Peer as FederationPeer } from './federation/transport.js'
+export { verifyFederationRestore } from './federation/restore.js'
 export { publicKey as federationPublicKey } from './federation/signing.js'
 import { assertServerName } from './server-name.js'
 import type { PushHook } from './notifications.js'

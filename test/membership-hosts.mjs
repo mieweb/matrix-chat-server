@@ -73,6 +73,7 @@ export async function membershipHosts(t) {
       keyId: signer.keyId,
       publicKey: federationPublicKey(signer),
       baseUrl,
+      address: '127.0.0.1',
       ca: https.cert,
     }
     hosts.push(h)

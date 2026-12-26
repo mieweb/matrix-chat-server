@@ -40,6 +40,7 @@ export function loadNativeConfig(engine, directory = process.env.MATRIX_NATIVE_C
       keyId: 'ed25519:lab',
       publicKey: pins[name],
       baseUrl: 'https://127.0.0.1:' + port,
+      address: '127.0.0.1',
       ca,
     }
   }
@@ -53,6 +54,7 @@ export function loadNativeConfig(engine, directory = process.env.MATRIX_NATIVE_C
   const https = { key: read(engine + '.tls.pem'), cert: own.ca }
   createSecureContext(https)
   return {
+    requireExistingIdentity: existsSync(join(directory, 'identity-bound')),
     serverName: own.serverName,
     signer: { keyId: own.keyId, privateKey },
     port: firstPort + names.indexOf(engine),
