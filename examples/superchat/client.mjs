@@ -59,7 +59,8 @@ async function labRequest(action, body, { prepare = false, signal } = {}) {
 
 export async function networkRequest(space, roomId, mode, localOnly, signal) {
   const data = { space, roomId }
-  if (mode) data.mode = mode
+  if (mode === 'repair') data.repair = true
+  else if (mode) data.mode = mode
   else if (localOnly) data.localOnly = true
   const result = await labRequest('network', JSON.stringify(data), {
     signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),

@@ -1,3 +1,4 @@
+import { RECONFIRM } from '../revisions.js'
 import { createHash } from 'node:crypto'
 import { MatrixError } from '../errors.js'
 import type { Content, RoomEvent } from '../model.js'
@@ -133,6 +134,11 @@ function reference(event: Pdu) {
   }
 }
 
+// Drop unsigned annotations and extension fields as well as erased text.
+export function redactedPdu(event: Pdu): Pdu {
+  return { ...reference(event), signatures: event.signatures }
+}
+
 const digest = (value: unknown) => createHash('sha256').update(canonical(value)).digest()
 const contentHash = (value: PduInput) => digest(value).toString('base64').replace(/=+$/, '')
 
@@ -181,12 +187,13 @@ export function signPdu(input: PduInput, serverName: string, signer: Signer): Pd
   }
 }
 
-/** The pilot requires the full event. Never ingest unverifiable message text. */
+/** Verify a complete event, or an empty signed reference during history repair. */
 export function verifyPdu(
   value: unknown,
   serverName: string,
   key: Pin,
   cosigner?: Pin & { serverName: string },
+  allowScrubbedHistory = false,
 ): Pdu {
   try {
     if (!object(value) || Buffer.byteLength(canonical(value)) > 65536) throw invalid()
@@ -210,6 +217,15 @@ export function verifyPdu(
         throw denied()
       pdu.signatures[pin.serverName] = { [pin.keyId]: sig }
     }
+    // A scrubbed predecessor still carries its signed reference hash. The
+    // history importer requires an authorized redaction in the same commit.
+    if (
+      allowScrubbedHistory &&
+      input.state_key === undefined &&
+      Object.keys(input.content).length === 0 &&
+      (input.type === 'm.room.message' || input.type === RECONFIRM)
+    )
+      return redactedPdu(pdu)
     if (hashes.sha256 !== contentHash(input)) throw denied()
     return pdu
   } catch (error) {

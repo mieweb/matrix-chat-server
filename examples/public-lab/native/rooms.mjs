@@ -35,21 +35,33 @@ export async function nativeRooms(config, engine, storage) {
   const instances = new Map()
   const tokens = new Map()
   const binding = serverName + '/federation/identity'
-  function runtime(scope, expires) {
+  function runtime(scope, expires, disposable = false) {
     if (!/^[a-f0-9]{64}$/.test(scope) || !(expires > Date.now())) throw missing()
-    if (!instances.has(scope)) {
-      const key = (k) => (k === binding ? k : namespace(scope) + k)
-      const scoped = {
-        read: (k) => storage.read(key(k)),
-        compareAndSwap: (k, v, data) => storage.compareAndSwap(key(k), v, data),
-      }
-      if (instances.size >= 128) instances.delete(instances.keys().next().value)
-      instances.set(
-        scope,
-        createMatrixServer({ serverName, identity, storage: scoped, federation }),
-      )
+    if (!disposable && instances.has(scope)) return instances.get(scope)
+    const key = (k) => (k === binding ? k : namespace(scope) + k)
+    // For a lost-delivery exercise, authenticate and commit to an isolated
+    // copy-on-write view. It lives only for the duration of this request.
+    const overlay = disposable ? new Map() : null
+    const scoped = {
+      read: (k) => overlay?.get(k) ?? storage.read(key(k)),
+      async compareAndSwap(k, v, data) {
+        if (!overlay) return storage.compareAndSwap(key(k), v, data)
+        if (((await scoped.read(k))?.version ?? 0) !== v) return false
+        overlay.set(k, { version: v + 1, data })
+        return true
+      },
     }
-    return instances.get(scope)
+    const chat = createMatrixServer({
+      serverName,
+      identity,
+      storage: scoped,
+      federation: { ...federation, allowHistory: (_, origin) => !links.paused(scope, origin) },
+    })
+    if (!disposable) {
+      if (instances.size >= 128) instances.delete(instances.keys().next().value)
+      instances.set(scope, chat)
+    }
+    return chat
   }
   const links = simulation(config, engine, directory, runtime)
   const worker = delivery(
@@ -130,22 +142,26 @@ export async function nativeRooms(config, engine, storage) {
 
   async function matrix(request) {
     const path = new URL(request.url).pathname
-    if (!path.startsWith('/_matrix/federation/v1/send/')) return root.handle(request)
+    const history =
+      request.method === 'GET' &&
+      /^\/_matrix\/federation\/v1\/(?:backfill|timestamp_to_event)\/([^/]+)$/.exec(path)
+    if (!history && !path.startsWith('/_matrix/federation/v1/send/')) return root.handle(request)
     // Resolve an existing room by its opaque ID. The package still authenticates
     // the untouched request and verifies every signed event against its history.
-    const body = await request.clone().json()
-    const id = body?.pdus?.[0]?.room_id
+    const body = history ? undefined : await request.clone().json()
+    const id = history ? decodeURIComponent(history[1]) : body?.pdus?.[0]?.room_id
     if (
       typeof id !== 'string' ||
-      !Array.isArray(body.pdus) ||
-      body.pdus.some((p) => p?.room_id !== id)
+      (!history && (!Array.isArray(body.pdus) || body.pdus.some((p) => p?.room_id !== id)))
     )
       throw missing()
     const row = await storage.read(route(id))
     if (!row) throw missing()
     const { scope, expires } = JSON.parse(row.data)
-    await links.receive(scope, body.origin)
-    return runtime(scope, expires).handle(request)
+    if (history) return runtime(scope, expires).handle(request)
+    return links.deliver(scope, body, (disposable) =>
+      runtime(scope, expires, disposable).handle(request),
+    )
   }
 
   // A trusted lab front end may pick a synthetic role. Its owning application
