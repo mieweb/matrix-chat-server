@@ -1,3 +1,4 @@
+import { resolvedState } from './federation/state-resolution.js'
 import { randomBytes } from 'node:crypto'
 import { MatrixError } from './errors.js'
 import { localUserId } from './identity.js'
@@ -27,12 +28,14 @@ function localTarget(ctx: RoomContext, target: unknown) {
 }
 
 export function membership(room: Room, userId: string): string | undefined {
-  const value = room.events.findLast((e) => e.type === MEMBER && e.state_key === userId)?.content
+  const events = room.graph?.dynamic ? resolvedState(room) : room.events
+  const value = events.findLast((e) => e.type === MEMBER && e.state_key === userId)?.content
     .membership
   return typeof value === 'string' ? value : undefined
 }
 
 export function roomState(room: Room): RoomEvent[] {
+  if (room.graph?.dynamic) return resolvedState(room)
   const latest = new Map<string, RoomEvent>()
   for (const event of room.events) {
     if (event.state_key !== undefined)

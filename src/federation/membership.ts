@@ -1,6 +1,7 @@
 import type { Content, Room } from '../model.js'
 import type { roomStore, State } from '../room-store.js'
-import { membership, roomState } from '../rooms.js'
+import { resolvedState } from './state-resolution.js'
+import { membership } from '../rooms.js'
 import { userParts } from './devices.js'
 import { fetchHistory } from './history.js'
 import { allowedMembership, applyMembership, member } from './member-events.js'
@@ -79,12 +80,7 @@ function publish(room: Room, pdu: Pdu, server: string, data: State, position: nu
 // after further traffic. It may never release history after a later removal.
 function joinResponse(room: Room, pdu: Pdu, server: string) {
   const graph = room.graph!
-  const ancestors = new Set(pdu.prev_events)
-  for (const id of ancestors) for (const parent of graph.links[id].prev) ancestors.add(parent)
-  const state = roomState({
-    ...room,
-    events: room.events.filter((e) => ancestors.has(e.event_id)),
-  }).map((e) => graph.pdus![e.event_id])
+  const state = resolvedState(room, pdu.prev_events).map((e) => graph.pdus![e.event_id])
   const auth = new Set(state.flatMap((p) => p.auth_events))
   for (const id of auth) for (const parent of graph.links[id].auth) auth.add(parent)
   return {

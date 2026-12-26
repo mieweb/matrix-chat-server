@@ -29,3 +29,7 @@ docker exec "$id" curl --retry 45 --retry-connrefused --retry-delay 1 -fs \
   http://127.0.0.1:18101/_matrix/client/versions >/dev/null
 docker exec --user sc-fastify -e NODE_EXTRA_CA_CERTS=/var/lib/superchat-synapse/ca.pem "$id" \
   node /app/test/interop/synapse.mjs
+
+# Compare the identical signed forks with Synapse's v11 state resolver.
+docker exec --user sc-fastify "$id" node /app/test/interop/resolution.mjs --reference |
+  docker exec -i --user sc-fastify "$id" /opt/superchat-synapse/bin/python /app/test/interop/resolution.py

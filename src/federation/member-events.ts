@@ -22,7 +22,7 @@ export function allowedMembership(room: Room, event: MemberEvent) {
   const owner = sender === room.creator && membership(room, sender) === 'join'
   switch (content.membership) {
     case 'invite':
-      return owner && sender !== target && (!status || status === 'leave')
+      return owner && sender !== target && status !== 'join' && status !== 'ban'
     case 'join':
       return sender === target && (status === 'invite' || status === 'join')
     case 'leave':
@@ -42,13 +42,17 @@ export function refreshDestinations(room: Room, server: string) {
   room.graph!.destinations = [...hosts]
 }
 
-export function applyMembership(room: Room, pdu: Pdu, server: string) {
-  requireRoom(room.graph?.dynamic && allowedMembership(room, pdu))
+export function applyMembership(room: Room, pdu: Pdu, server: string, incoming = false) {
+  requireRoom(room.graph?.dynamic)
+  const before = checkLinks(room, pdu)
+  requireRoom(allowedMembership(before, pdu))
+  const soft = !allowedMembership(room, pdu)
+  requireRoom(!soft || incoming)
   const host = userParts(pdu.state_key).server
   if (pdu.content.membership === 'invite') requireRoom(pdu.signatures[host])
-  checkLinks(room, pdu)
   const event = clientEvent(pdu)
-  link(room, pdu, event.event_id)
+  link(room, pdu, event.event_id, soft)
+  if (soft) return
   room.events.push(event)
   refreshDestinations(room, server)
 }

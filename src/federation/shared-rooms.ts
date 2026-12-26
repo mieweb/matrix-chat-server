@@ -1,10 +1,10 @@
 import { dynamicMembership } from './membership.js'
-import { applyMembership, member } from './member-events.js'
+import { applyMembership, member, refreshDestinations } from './member-events.js'
 import { userParts } from './devices.js'
 import { createHash } from 'node:crypto'
 import type { Content, Room, RoomEvent } from '../model.js'
 import { MatrixError } from '../errors.js'
-import { checkMessage } from '../rooms.js'
+import { checkMessage, membership } from '../rooms.js'
 import { RECONFIRM, validReconfirmation } from '../revisions.js'
 import { recordNotices, type PushHook } from '../notifications.js'
 import { fetchHistory, historyResponse, requirePartner } from './history.js'
@@ -45,6 +45,7 @@ function checkReview(room: Room, history: RoomEvent[], event: RoomEvent, scrubbe
 
 function apply(room: Room, pdu: Pdu, event: RoomEvent, erasedBy?: Pdu) {
   const history = causalHistory(room, pdu)
+  const soft = room.graph?.dynamic && membership(room, event.sender) !== 'join'
   const removed = new Set(
     history.filter((e) => e.type === 'm.room.redaction').map((e) => e.content.redacts),
   )
@@ -83,6 +84,7 @@ function apply(room: Room, pdu: Pdu, event: RoomEvent, erasedBy?: Pdu) {
             target.type !== 'm.room.redaction' &&
             (event.sender === room.creator || target.sender === event.sender),
         )
+        if (soft) break
         target.content = {}
         target.unsigned = { redacted_because: target.unsigned?.redacted_because ?? event }
         break
@@ -91,8 +93,8 @@ function apply(room: Room, pdu: Pdu, event: RoomEvent, erasedBy?: Pdu) {
         throw invalid()
     }
   }
-  link(room, pdu, event.event_id)
-  room.events.push(event)
+  link(room, pdu, event.event_id, soft)
+  if (!soft) room.events.push(event)
 }
 
 export function sharedRooms(
@@ -142,6 +144,7 @@ export function sharedRooms(
 
   async function applyBatch(data: State, position: number, events: Pdu[]) {
     let installed = 0
+    const erased: { room: Room; redaction: string }[] = []
     const redactions = new Map(
       events.filter((p) => p.type === 'm.room.redaction').map((p) => [p.content.redacts, p]),
     )
@@ -153,15 +156,23 @@ export function sharedRooms(
       const erasedBy = Object.keys(event.content).length
         ? undefined
         : redactions.get(event.event_id)
+      if (erasedBy) erased.push({ room, redaction: eventId(erasedBy) })
       if (pdu.type === member) {
         requireRoom(dynamic)
         pin(userParts(pdu.state_key).server)
-        applyMembership(room, pdu, server)
-      } else apply(room, pdu, event, erasedBy)
+        applyMembership(room, pdu, server, true)
+      } else {
+        apply(room, pdu, event, erasedBy)
+        if (room.graph.dynamic) refreshDestinations(room, server)
+      }
+      installed++
+      if (room.graph.softFailed?.[event.event_id]) continue
       data.positions[event.event_id] = position
       await recordNotices(data, event, server, push)
-      installed++
     }
+    // A late redaction cannot authorize a placeholder whose omission
+    // would otherwise hide an intact message from this replica.
+    for (const { room, redaction } of erased) requireRoom(!room.graph!.softFailed?.[redaction])
     return installed
   }
 
