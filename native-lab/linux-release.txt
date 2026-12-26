@@ -1,0 +1,24 @@
+Local Linux release check using disposable Docker databases and an isolated network
+Source 04b55de5d46c591752f5d8806a37667e32fd6b94
+Archive SHA-256 9399292fd84b673be651564357abaaf7053f94b28b9a7be9304be1fc5f065d10
+Pulled from the GitHub prerelease with its pinned bootstrap. No os.mieweb.org service changed.
+The first attempt ran during ChimeraDB initialization. The retry waited for the database before starting the applications.
+matrix-lab.tar.gz: OK
+Verified release at /opt/superchat-matrix/releases/04b55de5d46c591752f5d8806a37667e32fd6b94
+added 62 packages in 601ms
+Validated native configuration for hono.native.test:19441
+Validated native configuration for fastify.native.test:19442
+Validated native configuration for meteor.native.test:19443
+arm64 v24.24.0
+ChimeraDB is ready on attempt 3
+Started published Linux x64 Meteor bundle in the same network namespace as Node 24 Hono and Fastify.
+hono verified both native peer keys over HTTPS
+fastify verified both native peer keys over HTTPS
+meteor verified both native peer keys over HTTPS
+matrix opened three workspaces with consistent room IDs and identities.
+All three hosts revoked their own lab sessions. Reopening the same invitation creates fresh sessions.
+Fastify edit and Meteor reconfirmation matched via live sync and history on all three hosts.
+Three host comparisons and one Fastify → Meteor → Hono archive round trip passed.
+bridge opened three workspaces with consistent room IDs and identities.
+Fastify edit and Meteor reconfirmation matched via live sync and history on all three hosts.
+Three host comparisons and one Fastify → Meteor → Hono archive round trip passed.
