@@ -1,0 +1,20 @@
+
+> @mieweb/matrix-chat-server@0.1.0-alpha.0 build
+> tsc -p tsconfig.json
+
+✔ native Hono, Fastify and Meteor recover a shared room after Meteor stops (35568.462584ms)
+ℹ Packed npm started native Hono, Fastify and Meteor with independent keys and no service token.
+ℹ matrix opened three workspaces with consistent room IDs and identities.
+Fastify edit and Meteor reconfirmation matched via live sync and history on all three hosts.
+Three host comparisons and one Fastify → Meteor → Hono archive round trip passed.
+ℹ All seven native sample histories matched across SQLite, MIE ChimeraDB and MongoDB.
+ℹ With Meteor stopped, Fastify edited and Hono reconfirmed. MongoDB held neither new event.
+ℹ Reconnected Meteor caught up automatically. All three databases have identical event IDs, senders, timestamps, membership and confirmations.
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 35645.163083
