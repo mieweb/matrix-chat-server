@@ -15,12 +15,21 @@ const unsupported =
 export function workspaceArchive(state, roomId, people) {
   try {
     const room = JSON.parse(state.data).rooms.find((r) => r.id === roomId)
-    const { events, creator } = room
-    const server = creator.slice(creator.indexOf(':'))
+    return archiveEvents(room, people)
+  } catch {
+    throw new Error(unsupported)
+  }
+}
+
+// A remote homeserver's forward timeline can begin at its own join. The
+// invite-only room's trusted fixture state contains the complete roster.
+export function archiveEvents({ id: roomId, events, creator, title }, people) {
+  try {
+    const server = creator?.slice(creator.indexOf(':'))
     const actors = new Map(
-      people.map((person) => ['@' + localActor(person.id) + server, person.id]),
+      people.map((person) => [person.mxid ?? '@' + localActor(person.id) + server, person.id]),
     )
-    const joined = new Set()
+    const joined = new Set(creator ? [] : actors.keys())
     const messages = events.filter((e) => e.state_key === undefined)
     if (
       messages.length > 100 ||
@@ -91,7 +100,7 @@ export function workspaceArchive(state, roomId, people) {
         actions.push({ actorId, command: { type: 'send', text: body.body } })
       }
     }
-    const title = events.find((e) => e.type === 'm.room.name')?.content.name
+    title ??= events.find((e) => e.type === 'm.room.name')?.content.name
     return validateArchive({ schema: 'superchat/v1', title, participants: people, actions })
   } catch {
     // Never include a parser error, event payload or unrelated workspace data.

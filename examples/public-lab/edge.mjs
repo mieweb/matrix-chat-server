@@ -4,14 +4,15 @@ import { join } from 'node:path'
 const ports = { hono: 4191, fastify: 4192, meteor: 4193 }
 const active = { poll: 0, other: 0 }
 const limit = { poll: 96, other: 24 }
-let credits = 30
+const burst = 12
+let credits = burst
 let updated = Date.now()
 
 // Bound expensive workspace creation across the four listeners on this guest.
 // Resuming a shared room or refreshing an existing workspace costs no credit.
 function mayCreate() {
   const now = Date.now()
-  credits = Math.min(30, credits + Math.max(0, now - updated) / 2000)
+  credits = Math.min(burst, credits + Math.max(0, now - updated) / 15000)
   updated = now
   if (credits < 1) return false
   credits--
@@ -110,7 +111,10 @@ export async function serveMatrix(req, res, engine) {
       headers,
       body,
       redirect: 'error',
-      signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(40000)]),
+      signal: AbortSignal.any([
+        cancel.signal,
+        AbortSignal.timeout(action === 'open' || action === 'import' ? 115000 : 40000),
+      ]),
     })
     const output = Buffer.from(await result.arrayBuffer())
     if (res.destroyed) return

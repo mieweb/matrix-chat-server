@@ -1,6 +1,6 @@
 # Compatibility and baseline
 
-The design targets the [Matrix v1.20 client API](https://spec.matrix.org/v1.20/client-server-api/) and considers [room version 12](https://spec.matrix.org/v1.20/rooms/v12/) for future federation. These are targets only. An empty version list deliberately claims no complete spec version.
+The embedded `createMatrixServer` API targets the [Matrix v1.20 client API](https://spec.matrix.org/v1.20/client-server-api/) and uses [room version 12](https://spec.matrix.org/v1.20/rooms/v12/) fields for local tests. An empty version list deliberately claims no complete spec version. The table below covers that embedded API. The [federated lab](#federated-lab) runs separate Synapse homeservers.
 
 | Endpoint                                                       | Pilot status                                                                                | Test                                                                |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
@@ -28,7 +28,7 @@ The [December 2026 UI reference](https://github.com/mieweb/ui/tree/20bf36ed22abf
 
 The server passed 21 tests. The lab passed 23 and skipped nine database cases. In [Coffee after standup](https://superchat-lab.os.mieweb.org/), Sam answered the original invitation. Riley saw the new question first. Only Sam and the other earlier respondents need to review their answers.
 
-The reference gateway orders writes, copies complete snapshots to its peers, keeps an archive in SQLite and wakes connected viewers. Each embedded installation must own its sessions, events, access decisions and reconnect positions. Future federation will require authenticated event exchange and independent room state resolution. Copying snapshots between databases does not establish federation.
+The reference gateway orders writes, copies complete snapshots to its peers, keeps an archive in SQLite and wakes connected viewers. Each embedded installation owns its sessions, events, access decisions and reconnect positions. The optional lab bridge copies snapshots between application databases. It depends on the originating host for writes.
 
 Room version 12 fields describe the local test format. IDs are opaque local identifiers. No signed federation PDUs, end-to-end encryption, media, public rooms, room upgrades, general event filtering or server-to-server delivery are implemented. Use current room state rather than relying on historical membership queries.
 
@@ -44,7 +44,15 @@ Treat `next_batch` as an opaque value. When host permissions change the set of h
 
 All use one server package. The optional Fastify peer is only needed by Fastify hosts. The packed-consumer test compiles a Hono app without Fastify installed and then a Fastify app under strict TypeScript settings. The same room and storage suites exercise all three databases. The [recovery drill](operations.md) restores an earlier local format including pending delivery state on each engine.
 
-The [SuperChat example](../examples/superchat/README.md) uses two Chromium contexts and [Matrix JS SDK 45.4.0](client-interop.md). The SDK’s continuous sync loop exchanged text with the panel, resumed after a missed event and used the host’s HTTPS discovery document with an explicit origin check. Strict automatic discovery rejects the empty version list. Element and interoperability between homeservers remain unverified.
+The [SuperChat example](../examples/superchat/README.md) uses two Chromium contexts and [Matrix JS SDK 45.4.0](client-interop.md). The SDK’s continuous sync loop exchanged text with the panel, resumed after a missed event and used the host’s HTTPS discovery document with an explicit origin check. Strict automatic discovery rejects the empty version list. Element remains unverified.
+
+## Federated lab
+
+The [public lab](../examples/public-lab/README.md) defaults to three Synapse homeservers on one guest. Each uses a distinct server name, signing key and SQLite database for private version 11 rooms. Hono's SQLite, Fastify's MIE ChimeraDB and Meteor's MongoDB cache the workspace directory. The package's `/application-service` entry point registers and acts as synthetic users through the homeservers' client APIs. Synapse signs and exchanges events and resolves room state.
+
+The [three-peer exercise](../examples/public-lab/synapse/README.md#reproduce-the-offline-test) checks that a returning peer receives edits and reconfirmations with the same event IDs, timestamps and review status. It covers Synapse peers in a closed federation. Other homeserver implementations, open internet federation and general client access to the public demo are outside this test. SuperChat revision context and reconfirmation are application extensions. A standard client can send a reply without recording which revision it saw.
+
+Matrix workspace links expire after 24 hours. Expiration does not delete stored data. The [optional bridge](../examples/public-lab/README.md#test-the-private-bridge) reopens legacy invitations until their slots are reused. Its comparison checks portable archive replay, while Matrix mode compares the same room's events across homeservers.
 
 ## Prove that local rooms survive another host shutting down
 
@@ -61,7 +69,7 @@ The test shuts down Meteor and requires its HTTP listener to refuse connections.
 
 For a serverless host, use durable storage with atomic writes across instances. Keep the sync timeout below the function deadline and resume from the saved cursor. If review notifications are enabled, schedule the host’s `deliverPending()` worker independently of incoming requests and deduplicate deliveries by their stable IDs. See [Hono hosting](hono.md) and [operations](operations.md).
 
-## Release limits
+## Embedded server release limits
 
 | Area             | Pilot behavior                                                                                                                                                                                                   |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -73,4 +81,4 @@ For a serverless host, use durable storage with atomic writes across instances. 
 | Federation       | Disabled. The [offline signing check](operations.md#check-the-host-signing-identity-offline) exercises host recovery only. No signed requests or remote rooms.                                                   |
 | Distribution     | Unpublished, private npm package in a public source repository. Approval of source reuse, identity policy, release scope, security and rollback still belongs to the project owners.                             |
 
-Replaying a synthetic archive creates a new room and event history with new server timestamps. Real-time updates in the example require participants to use the same installation. No server exchanges events with another installation.
+Replaying a synthetic archive creates a new room and event history with new server timestamps. Real-time updates in the standalone embedded example require participants to use the same installation.

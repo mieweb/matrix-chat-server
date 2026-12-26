@@ -1,16 +1,14 @@
+import { names, engines, maxSize } from './engines.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { createMatrixServer, createMemoryStorage } from '@mieweb/matrix-chat-server'
 import { replayArchive, validateArchive } from '../replay/archive.mjs'
 import { fixtureIdentity } from '../superchat/fixtures.mjs'
 import { workspaceArchive } from './archive.mjs'
 
-export const engines = { hono: 'SQLite', fastify: 'ChimeraDB', meteor: 'MongoDB' }
 const localPorts = { hono: 4191, fastify: 4192, meteor: 4193 }
-export const names = Object.keys(engines)
 export const home = (space) => names[Number(space[2])]
 export const domain = (engine) => 'superchat-' + engine + '.os.mieweb.org'
 export const slot = (space) => 'workspace/' + space.slice(0, 2)
-export const maxSize = 512 * 1024
 
 export async function importRoom(engine, input) {
   const archive = validateArchive(input)

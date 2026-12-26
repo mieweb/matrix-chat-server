@@ -14,6 +14,9 @@ swap_link() {
 }
 case "${1:-}" in
   stage)
+    # A fresh install must not take down a working gateway if a peer is absent.
+    runuser -u superchat -- test -r /etc/superchat-synapse.json
+    /opt/superchat-synapse/bin/python examples/public-lab/synapse/ready.py
     install -d -m 0700 -o superchat -g superchat /var/lib/superchat-matrix
     if ! test -f /etc/superchat-matrix.env; then
       (umask 077; printf 'MATRIX_LAB_SECRET=%s\n' "$(openssl rand -hex 32)" > /etc/superchat-matrix.env)
@@ -49,7 +52,7 @@ const [, ,original,target,release]=process.argv
 const code=readFileSync(original+'/server.mjs','utf8')
 const marker="      if (req.method === 'GET') {"
 if (code.split(marker).length!==2) throw Error('Unexpected gateway version')
-const route = "      if (/^\\/(?:matrix(?:\\/|\\?|$)|_matrix\\/)/.test(req.url)) return await serveMatrix(req, res, defaultEngine);\n"
+const route = "      if (/^\\/(?:_synapse\\/|matrix(?:\\/|\\?|$)|_matrix\\/)/.test(req.url)) return await serveMatrix(req, res, defaultEngine);\n"
 const intro="import { serveMatrix } from './matrix-edge.mjs';\nprocess.env.MATRIX_LAB_STATIC = "+JSON.stringify(release+'/static')+";\n"
 writeFileSync(target+'/server.mjs',intro+code.replace(marker,route+marker))
 JS
@@ -70,10 +73,14 @@ JS
     trap - ERR
     ;;
   rollback)
-    swap_link "$(cat "$base/previous-gateway")" "$lab/gateway"
-    systemctl restart superchat-gateway
+    if test "$(readlink -f "$lab/gateway")" = "$lab/matrix-$rev"; then
+      swap_link "$(cat "$base/previous-gateway")" "$lab/gateway"
+      systemctl restart superchat-gateway
+    fi
     if test -s "$base/previous-matrix"; then
       swap_link "$(cat "$base/previous-matrix")" "$base/current"
+      install -m 0644 "$base/current/"*.service /etc/systemd/system/
+      systemctl daemon-reload
       systemctl restart superchat-matrix superchat-matrix-meteor
     else
       systemctl disable --now superchat-matrix superchat-matrix-meteor

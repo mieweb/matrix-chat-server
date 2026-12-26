@@ -7,6 +7,8 @@ Group=superchat
 WorkingDirectory=/opt/superchat-matrix/current/bundle
 EnvironmentFile=/etc/superchat-mongo.env
 EnvironmentFile=/etc/superchat-matrix.env
+Environment=MATRIX_LAB_PREPARE_SAMPLES=1
+Environment=MATRIX_HOMESERVERS=/etc/superchat-synapse.json
 Environment=MATRIX_LAB_SAMPLES=/opt/superchat-matrix/current/samples.mjs
 Environment=NODE_ENV=production
 Environment=BIND_IP=127.0.0.1

@@ -7,7 +7,10 @@ import { join } from 'node:path'
 const { chromium, expect: base } = createRequire(join(process.env.MIEWEB_UI_PATH, 'package.json'))(
   '@playwright/test',
 )
-const expect = base.configure({ timeout: 20000 })
+const expect = base.configure({ timeout: 45000 })
+const bridge = process.env.MATRIX_TEST_BRIDGE === '1'
+const query = bridge ? '?transport=bridge' : ''
+const transport = bridge ? 'bridge' : 'matrix'
 const origin = new URL(process.argv[2]).origin
 const output = process.argv[3]
 const browser = await chromium.launch()
@@ -21,7 +24,7 @@ let step = 'original lab and Matrix discovery'
 try {
   const [sam, alex] = await Promise.all([0, 1].map(() => browser.newPage({ viewport })))
   for (const p of [sam, alex]) {
-    p.setDefaultTimeout(20000)
+    p.setDefaultTimeout(120000)
     p.on('pageerror', () => failures.push('browser error'))
     p.on('response', (r) => {
       if (r.status() >= 400) failures.push(r.status())
@@ -49,19 +52,33 @@ try {
   step = 'open isolated coffee workspace'
   const [opening] = await Promise.all([
     sam.waitForResponse((r) => new URL(r.url()).pathname === '/matrix/api/open'),
-    sam.goto(origin + '/matrix/'),
+    sam.goto(origin + '/matrix/' + query),
   ])
   assert.ok(opening.ok())
-  const { engine, database, space } = await opening.json()
+  assert.deepEqual(opening.request().postDataJSON(), bridge ? { transport } : {})
+  const workspace = await opening.json()
+  const { engine, database, space, rooms } = workspace
+  assert.equal(workspace.transport, transport)
+  assert.ok(workspace.serverName)
+  const coffee = rooms.find((r) => r.title === 'Coffee after standup')
+  const actorId = (id) => coffee.people.find((person) => person.id === id).mxid
   assert.equal(engine, defaultEngine)
   assert.equal(database, databases[engine])
   assert.ok(['SQLite', 'ChimeraDB', 'MongoDB'].includes(database))
   await connected(sam)
   const share = sam.url()
   assert.equal(new URL(share).origin, origin)
+  assert.equal(new URL(share).search, query)
+  await expect(sam.locator('.d-brand small')).toHaveText(
+    bridge ? 'Private bridge' : 'Matrix federation',
+  )
+  if (!bridge) {
+    assert.notEqual(actorId('sam'), actorId('alex'))
+    await expect(selector(sam, 'Act as')).toHaveAttribute('title', actorId('sam'))
+  }
   const fragment = decodeURIComponent(new URL(share).hash)
   assert.match(fragment, /^#[a-f0-9]{32}\/![^/]+$/)
-  assert.equal(fragment.split('/')[0], '#' + space)
+  assert.equal(fragment, '#' + space + '/' + coffee.id)
   await expect(selector(sam, 'Act as')).toHaveValue('sam')
   await expect(sam.locator('.d-toolbar h1')).toHaveText('Coffee after standup')
   await expect(sam.getByRole('article')).toHaveCount(5)
@@ -75,7 +92,21 @@ try {
     maxRedirects: 0,
   })
   assert.equal(denied.status(), 401)
-  console.log(engine, database, 'original lab and discovery OK, missing token rejected with 401')
+  for (const path of [
+    '/_matrix/federation/v1/version',
+    '/_matrix/key/v2/server',
+    '/_matrix/client/v3/user/@unlisted:example.invalid/filter/0',
+    '/_synapse/admin/v1/server_version',
+  ]) {
+    step = 'restricted public path ' + path
+    assert.ok([403, 404].includes((await get(path)).status()))
+  }
+  const internal = await sam.request.post(origin + '/matrix/api/internal', {
+    data: { space },
+    maxRedirects: 0,
+  })
+  assert.equal(internal.status(), 404)
+  console.log(engine, database, transport, 'discovery and public access boundaries passed')
 
   step = 'desktop and phone layouts'
   await capture('coffee')
@@ -90,6 +121,7 @@ try {
   assert.equal(alex.url(), share)
   await selector(alex, 'Act as').selectOption({ label: 'Alex' })
   await connected(alex)
+  if (!bridge) await expect(selector(alex, 'Act as')).toHaveAttribute('title', actorId('alex'))
   await expect(button(article(alex, 0), 'Edit message')).toBeVisible()
   await expect(article(alex, 1)).toContainText('Needs review')
   await expect(button(alex, 'Reconfirm')).toHaveCount(0)

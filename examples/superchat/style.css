@@ -410,6 +410,39 @@ body {
   font-size: 22px;
   font-weight: 600;
 }
+.d-loading .d-brand {
+  width: fit-content;
+  margin: 0 auto 10px;
+}
+.d-loading p {
+  color: #536b7b;
+  font-size: 13px;
+}
+.d-progress {
+  width: min(255px, 80vw);
+  height: 4px;
+  background: #dae4eb;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.d-progress::before {
+  content: '';
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: #166788;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .d-progress::before {
+    animation: d-progress 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes d-progress {
+  to {
+    transform: translateX(150%);
+  }
+}
 @media (max-width: 1020px) {
   .d-header:has(.d-share) {
     gap: 10px;
@@ -494,6 +527,37 @@ body {
   color: #536b7b;
   font-size: 13px;
 }
+.d-route {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 8px;
+  border-radius: 8px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: #145e7c;
+  background: #eef6fa;
+}
+.d-route p,
+.d-tools .d-replies small {
+  overflow-wrap: anywhere;
+}
+.d-tools .d-replies small {
+  display: block;
+  font-size: 12px;
+  color: #536b7b;
+}
+.d-tools footer {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #e4ebef;
+  font-size: 13px;
+  color: #536b7b;
+}
+.d-tools footer a:hover {
+  text-decoration: underline;
+}
 .d-tools h3,
 .d-tools summary {
   margin: 18px 0 9px;
@@ -561,6 +625,14 @@ body {
   }
   .d-tools {
     padding: 15px;
+  }
+  .d-tools h3,
+  .d-tools summary,
+  .d-tools footer {
+    margin-top: 12px;
+  }
+  .d-tools .d-replies li {
+    padding: 6px 0;
   }
   .d-controls button {
     font-size: 12px;
