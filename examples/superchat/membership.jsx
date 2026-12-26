@@ -9,6 +9,7 @@ const captions = {
   invited: 'Alex invited Sam on Meteor. Sam can now accept the invitation.',
   joined: 'Sam joined from Meteor and can read the room.',
   left: 'Sam left the room from Meteor. Alex can invite Sam again.',
+  resolved: 'Sam left on Meteor while Alex removed Sam on Fastify. ',
   removed: 'Alex removed Sam. Meteor confirmed that Sam can no longer read the room.',
 }
 
@@ -18,13 +19,25 @@ const actions = {
   join: 'Join as Sam',
   leave: 'Leave as Sam',
   kick: 'Remove Sam',
+  conflict: 'Run leave and removal together',
 }
 
 function controls(stage) {
   if (stage === 'empty') return ['create']
   if (stage === 'invited') return ['join']
-  if (stage === 'joined') return ['leave', 'kick']
+  if (stage === 'joined') return ['leave', 'kick', 'conflict']
   return ['invite']
+}
+
+const outcomes = { kick: 'Alex’s removal', leave: 'Sam’s departure' }
+
+function status(result) {
+  if (!result) return 'Checking membership…'
+  if (result.stage !== 'resolved') return captions[result.stage]
+  return (
+    captions.resolved +
+    `Fastify and Hono agreed on ${outcomes[result.outcome]}. Meteor denied Sam access.`
+  )
 }
 
 function Roster({ space, roomId }) {
@@ -46,6 +59,8 @@ function Roster({ space, roomId }) {
         const next = await membershipRequest(space, roomId, command, controller.signal)
         if (controller.signal.aborted) return
         if (!Object.hasOwn(captions, next.stage)) throw Error('Unknown membership state')
+        if (next.stage === 'resolved' && !Object.hasOwn(outcomes, next.outcome))
+          throw Error('Unknown conflict outcome')
         setResult(next)
         setError('')
       } catch {
@@ -95,9 +110,7 @@ function Roster({ space, roomId }) {
           {error}
         </p>
       ) : (
-        <p role="status">
-          {busy ? 'Updating membership…' : (captions[stage] ?? 'Checking membership…')}
-        </p>
+        <p role="status">{busy ? 'Updating membership…' : status(result)}</p>
       )}
       {stage && (
         <div className="d-controls">

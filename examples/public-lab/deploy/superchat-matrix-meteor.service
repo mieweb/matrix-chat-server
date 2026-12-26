@@ -7,7 +7,6 @@ Group=superchat
 WorkingDirectory=/opt/superchat-matrix/current/bundle
 EnvironmentFile=/etc/superchat-mongo.env
 EnvironmentFile=/etc/superchat-matrix.env
-Environment=MATRIX_LAB_PREPARE_SAMPLES=1
 Environment=MATRIX_NATIVE_CONFIG=/etc/superchat-native
 Environment=MATRIX_LAB_ENABLE_BRIDGE=1
 UnsetEnvironment=MATRIX_HOMESERVERS

@@ -6,6 +6,22 @@ import Fastify from 'fastify'
 import { createSQLiteStorage } from '@mieweb/matrix-chat-server'
 import { createLab } from './lab.mjs'
 
+// These IDs are always strings. ChimeraDB 0.1.0 also checks JSON arrays
+// for scalar equality. A singleton $in avoids that work on every document
+// in the preview collection. Keep the write and version filters unchanged.
+export function labCollection(collection) {
+  return {
+    collectionName: collection.collectionName,
+    async findOne({ _id }) {
+      const row = await collection.findOne({ _id: { $in: [_id] } })
+      if (row && row._id !== _id) throw Error('Wrong workspace document')
+      return row
+    },
+    insertOne: collection.insertOne.bind(collection),
+    updateOne: collection.updateOne.bind(collection),
+  }
+}
+
 export async function startHosts({
   sqlite,
   chimera,
@@ -40,7 +56,11 @@ export async function startHosts({
     }
   })
   const app = Fastify({ bodyLimit: 4 * 1024 * 1024 })
-  const serveFastify = await createLab({ engine: 'fastify', collection: chimera, samples })
+  const serveFastify = await createLab({
+    engine: 'fastify',
+    collection: labCollection(chimera),
+    samples,
+  })
   app.all('/*', async (req, reply) => {
     const cancel = new AbortController()
     reply.raw.once('close', () => cancel.abort())
@@ -68,6 +88,7 @@ export async function startHosts({
 if (import.meta.main) {
   const client = await MongoClient.connect(process.env.SC_LAB_CHIMERA_URI, {
     serverSelectionTimeoutMS: 5000,
+    maxPoolSize: 6,
   })
   // Keep a full durability barrier per commit while avoiding a new rollback
   // journal for every small queue update on the guest's network-backed disk.

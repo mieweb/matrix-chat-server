@@ -5,7 +5,8 @@ import { randomInt } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createMemoryStorage } from '../dist/index.js'
+import { createDocumentStorage, createMemoryStorage } from '../dist/index.js'
+import { labCollection } from '../examples/public-lab/hosts.mjs'
 import { createLab } from '../examples/public-lab/lab.mjs'
 import { loadNativeConfig } from '../examples/public-lab/native/config.mjs'
 import {
@@ -82,6 +83,7 @@ test('restart retries a still-leased send without a further client write', async
   const attempts = []
   const runtime = (scope) => ({
     federation: {
+      pending: async () => 1,
       flush: async (destination) => {
         attempts.push([scope, destination, Date.now()])
         return 0
@@ -157,15 +159,24 @@ async function checkOutage(t, config) {
   assert.equal(simulation.status, 404)
 }
 
-test('restart spaces out recovery reads and closing cancels remaining batches', async (t) => {
+test('restart bounds slow reads, skips idle workspaces and retries uncertain queues', async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 })
   const seen = []
+  const flushed = []
+  const slow = Promise.withResolvers()
+  const turn = () => new Promise((resolve) => setImmediate(resolve))
   const worker = delivery(
     createMemoryStorage(),
     (scope) => ({
       federation: {
-        async flush() {
+        async pending() {
           seen.push(scope)
+          if (scope === 'one') return slow.promise
+          if (scope === 'two') throw Error('Unavailable')
+          return 0
+        },
+        async flush() {
+          flushed.push(scope)
           return 0
         },
       },
@@ -175,14 +186,41 @@ test('restart spaces out recovery reads and closing cancels remaining batches', 
   for (const scope of ['one', 'two', 'three', 'four', 'five'])
     await worker.register(scope, Date.now() + 60000)
   await worker.resume()
-  t.mock.timers.tick(1)
+  t.mock.timers.tick(1000)
   assert.deepEqual(seen, ['one', 'two'])
-  t.mock.timers.tick(249)
-  t.mock.timers.tick(1)
+  slow.resolve(1)
+  await turn()
+  t.mock.timers.tick(251)
+  await turn()
   assert.deepEqual(seen, ['one', 'two', 'three', 'four'])
+  assert.deepEqual(flushed.sort(), ['one', 'two'])
   worker.close()
   t.mock.timers.tick(32000)
   assert.equal(seen.length, 4)
+  assert.equal(flushed.length, 2)
+})
+
+test('Fastify looks up one exact workspace ID and preserves versioned writes', async () => {
+  const row = { _id: 'test/one', version: 1, data: 'one' }
+  const collection = labCollection({
+    collectionName: 'matrix_preview',
+    async findOne(filter) {
+      assert.deepEqual(filter, { _id: { $in: ['test/one'] } })
+      return row
+    },
+    async insertOne() {},
+    async updateOne(filter, update) {
+      assert.equal(this.collectionName, 'matrix_preview')
+      assert.deepEqual(filter, { _id: 'test/one', version: 1 })
+      assert.equal(update.$set.version, 2)
+      return { acknowledged: true, matchedCount: 1 }
+    },
+  })
+  const storage = createDocumentStorage(collection)
+  assert.deepEqual(await storage.read('test/one'), { version: 1, data: 'one' })
+  assert.ok(await storage.compareAndSwap('test/one', 1, 'two'))
+  row._id = 'TEST/ONE'
+  await assert.rejects(storage.read('test/one'), /storage read failed/)
 })
 
 test('a simulation expires without a browser, restoring only the affected workspace', async (t) => {

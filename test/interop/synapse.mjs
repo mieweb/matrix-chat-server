@@ -46,9 +46,10 @@ const { verify_keys } = await keys.json()
 const [keyId] = Object.keys(verify_keys)
 const signer = { keyId: 'ed25519:native', privateKey: generateKeyPairSync('ed25519').privateKey }
 const pin = { serverName: peer, keyId, publicKey: verify_keys[keyId].key, ca: tls('ca.pem') }
+const storage = createMemoryStorage()
 const chat = createMatrixServer({
   serverName,
-  storage: createMemoryStorage(),
+  storage,
   identity: {
     authenticate: (id) => (id === 'alice' ? { id } : null),
     isActive: (id) => id === 'alice',
@@ -63,7 +64,7 @@ const chat = createMatrixServer({
   },
 })
 const app = Fastify({ https: { key: tls('fastify/tls.key'), cert: tls('fastify/tls.pem') } })
-const checkRoom = roomFixture({ app, serverName, signer, pin, remote, clientUrl: client })
+const checkRoom = roomFixture({ app, serverName, signer, pin, remote, clientUrl: client, storage })
 let fetchedKeys = false
 app.addHook('onRequest', async (req) => {
   if (req.url.startsWith('/_matrix/key/v2/server')) fetchedKeys = true

@@ -10,10 +10,11 @@ const assert = (value) => {
 }
 const steps = {
   create: ['empty'],
-  invite: ['created', 'left', 'removed'],
+  invite: ['created', 'left', 'removed', 'resolved'],
   join: ['invited'],
   leave: ['joined'],
   kick: ['joined'],
+  conflict: ['joined'],
 }
 const next = {
   create: 'created',
@@ -21,6 +22,7 @@ const next = {
   join: 'joined',
   leave: 'left',
   kick: 'removed',
+  conflict: 'resolved',
 }
 export const exerciseScope = (scope) => hash('membership/' + scope)
 const uid = (scope, engine) => 'sc_user_' + hash(scope + '/member/' + engine).slice(0, 32)
@@ -68,6 +70,8 @@ export function membershipExercise({
       await members.join(id, me)
     } else if (action === 'depart') {
       await members.leave(id, me)
+    } else if (action === 'observerFirst') {
+      await chat.federation.flush(server('hono'))
     } else if (action === 'drain') {
       for (const name of ['fastify', 'hono', 'meteor'])
         if (name !== engine) await chat.federation.flush(server(name))
@@ -127,6 +131,7 @@ export function membershipExercise({
         state.roomId = await members.create(creator)
         assert(await storage.compareAndSwap(key, version++, JSON.stringify(state)))
       }
+      let outcome
       const id = state.roomId
       const step = (host, command) => on(host, { scope, id, action: command })
       if (action === 'create') {
@@ -139,20 +144,32 @@ export function membershipExercise({
       } else {
         if (action === 'invite') await members.invite(id, creator, sam)
         if (action === 'join') await step('meteor', 'accept')
-        if (action === 'leave') await step('meteor', 'depart')
-        if (action === 'kick' && (await step('fastify', 'inspect')).member !== 'leave')
+        if (action === 'leave' || action === 'conflict') await step('meteor', 'depart')
+        if (
+          (action === 'kick' || action === 'conflict') &&
+          (await step('fastify', 'inspect')).member !== 'leave'
+        )
           await members.kick(id, creator, sam)
+        // This room has no background sender. Both decisions commit against
+        // the same parents before either host can see the other's change.
+        // Hono sees the departure first. Fastify already has its own kick.
+        if (action === 'conflict') await step('meteor', 'observerFirst')
         await step(action === 'leave' ? 'meteor' : 'fastify', 'drain')
+        if (action === 'conflict') await step('meteor', 'drain')
         const [alex, jordan, remote] = await Promise.all(
           ['fastify', 'hono', 'meteor'].map((name) => step(name, 'inspect')),
         )
         assert(alex.id && alex.id === jordan.id)
         if (action === 'invite') assert(alex.member === 'invite' && remote.denied && remote.invited)
         if (action === 'join') assert(alex.member === 'join' && remote.id === alex.id)
-        if (action === 'kick' || action === 'leave')
+        if (action === 'kick' || action === 'leave' || action === 'conflict')
           assert(alex.member === 'leave' && remote.denied && !remote.invited)
+        if (action === 'conflict') {
+          assert(alex.by === creator || alex.by === sam)
+          outcome = alex.by === creator ? 'kick' : 'leave'
+        }
       }
-      const result = { stage: next[action], roomId: id }
+      const result = { stage: next[action], roomId: id, ...(outcome && { outcome }) }
       assert(await storage.compareAndSwap(key, version, JSON.stringify(result)))
       return result
     } finally {
