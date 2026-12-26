@@ -1,0 +1,6 @@
+Fastify → Synapse passed. Synapse fetched native keys and accepted a signed profile query.
+Synapse → Fastify passed. Native TypeScript accepted Synapse’s signed profile query.
+Both peers delivered signed transactions to the targeted devices through /sync.
+Synapse created a private v11 room and accepted the test fixture’s signed join.
+matrix-js-sdk exchanged plain text and a standard reply. Both histories preserve unknown revision context after the edit.
+Fastify ↔ Synapse passed. Both clients read the same message, reply, edit, reconfirmation and redaction in each direction.
