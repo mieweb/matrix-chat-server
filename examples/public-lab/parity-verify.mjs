@@ -19,23 +19,38 @@ try {
   assert.equal(origins.length, 3)
   assert.equal(new Set(origins).size, 3)
   async function request(index, method, route, body, headers = {}, denied) {
-    const response = await fetch(origins[index] + route, {
-      method,
-      redirect: 'error',
-      signal: AbortSignal.timeout(120000),
-      headers: { origin: origins[index], 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    })
-    calls.push(engines[index] + ' ' + response.status)
-    if (denied) {
-      await response.body?.cancel()
-      assert.ok(denied.includes(response.status))
-      return
+    const asynchronous = headers.prefer === 'respond-async'
+    const signal = AbortSignal.timeout(asynchronous ? 300000 : 120000)
+    for (;;) {
+      const response = await fetch(origins[index] + route, {
+        method,
+        redirect: 'error',
+        signal,
+        headers: { origin: origins[index], 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      })
+      calls.push(engines[index] + ' ' + response.status)
+      if (denied) {
+        await response.body?.cancel()
+        assert.ok(denied.includes(response.status))
+        return
+      }
+      assert.ok(response.ok)
+      if (response.status !== 202) return response.json()
+      assert.ok(asynchronous)
+      assert.equal(response.headers.get('retry-after'), '2')
+      const { pending } = await response.json()
+      assert.ok(typeof pending === 'string' && /^[A-Za-z0-9_-]{43}$/.test(pending))
+      // Poll the original operation without submitting the sample request or archive again.
+      body = { pending }
+      await delay(2000, undefined, { signal })
     }
-    assert.ok(response.ok)
-    return response.json()
   }
-  const lab = (index, action, body) => request(index, 'POST', '/matrix/api/' + action, body)
+  function lab(index, action, body) {
+    const fresh = action === 'import' || (action === 'open' && body.space === undefined)
+    const headers = fresh && !bridge ? { prefer: 'respond-async' } : {}
+    return request(index, 'POST', '/matrix/api/' + action, body, headers)
+  }
   const names = []
   function checkHost(data, index) {
     assert.equal(data.engine, engines[index])

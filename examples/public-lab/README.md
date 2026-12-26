@@ -1,6 +1,6 @@
 # Public SuperChat Matrix lab
 
-Open [the lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. New workspaces use **Matrix federation** by default. A fresh set of rooms can take tens of seconds to prepare. Reopening a shared room skips setup. The original lab stays at the root of each address.
+Open [the lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. New workspaces use **Matrix federation** by default. A fresh set of rooms can take a minute or more to prepare when several people arrive together. Reopening a shared room skips setup. The original lab stays at the root of each address.
 
 This release displays **Native Matrix · TypeScript** in Chat tools. The previous release displays **Matrix federation** with a Synapse description. Check the label and compare all three servers before treating a public link as proof of a deployment.
 
@@ -22,9 +22,11 @@ This release displays **Native Matrix · TypeScript** in Chat tools. The previou
 
 All three applications run [the packed TypeScript homeserver](native/README.md) with their own keys, application sessions, history and delivery queues. The host provisions fixed room membership. Each participant writes through their owning application. For example, Sam keeps a Meteor Matrix ID even when reading through Hono. A signed Matrix transaction carries the new event from Meteor directly to Fastify and Hono. Each server independently verifies and persists it. All three peer endpoints stay on the guest's loopback network. The gateway exposes a limited set of demo operations.
 
-**Old invitations.** Rooms from the previous Synapse preview have separate identities and histories. Export a synthetic chat before cutover and import it to start a new native room. Replay assigns new IDs and timestamps. Old links display a fresh-start action. The [rollback procedure](deploy/README.md#operations) preserves the previous release and its stores.
+**Old invitations.** Rooms from the previous Synapse preview have separate identities and histories. Import a previously exported synthetic chat to start a new native room. Replay assigns new IDs and timestamps. Old links display a fresh-start action. The [rollback procedure](deploy/README.md#operations) preserves the previous release and its stores.
 
 The deployed services set `MATRIX_LAB_PREPARE_SAMPLES=1`. Each app prepares one unclaimed workspace in advance and replaces it after use. A visitor gets a unique set of sample rooms. The app discards unclaimed samples more than one hour old, so a new link has at least 23 hours remaining. Imports always create separate rooms. Requests are queued per application, with up to four admitted at once. If the lab is busy, reopen an existing link or retry after a moment.
+
+The browser opts in to asynchronous preparation with `Prefer: respond-async` on a new native `POST /matrix/api/open` or `POST /matrix/api/import`. A ready workspace returns immediately. After four seconds the server can return HTTP 202 with an opaque `pending` value and a two-second retry interval. Post only `{"pending":"<value>"}` to the same endpoint on the same host with the same header to collect the result. Polls do not consume creation credits. Never repeat the original request while it is pending. Completion consumes the token. A restart or five-minute expiry discards it. Keep tokens out of logs and URLs. Existing invitations, the optional bridge and clients without the preference use synchronous responses.
 
 **Matrix links expire 24 hours after creation. Expiration does not purge room history, accounts or cached data.** The browser receives a room-scoped, in-memory lab session valid for up to an hour. Reload a valid invitation to start a new session after a restart or expiry. A workspace divides its 500-event budget equally among rooms. Each room also has a 512 KiB timeline limit.
 

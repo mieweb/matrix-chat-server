@@ -35,8 +35,8 @@ async function device() {
   })
   return page
 }
-async function ready(page, engine, actor) {
-  await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 120000 })
+async function ready(page, engine, actor, timeout = 120000) {
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout })
   await expect(picker(page, 'Backend')).toHaveValue(engine)
   await expect(picker(page, 'Act as')).toHaveValue(actor)
   assert.equal(new URL(page.url()).origin, origin(engine))
@@ -124,8 +124,8 @@ async function inspect(page, compared = false) {
 try {
   if (output) await mkdir(output, { recursive: true })
   const sam = await device()
-  await sam.goto(origin('hono') + '/matrix/' + search)
-  await ready(sam, 'hono', 'sam')
+  await sam.goto(origin('hono') + '/matrix/' + search, { waitUntil: 'commit' })
+  await ready(sam, 'hono', 'sam', 310000)
   await expect(sam.locator('.d-toolbar h1')).toHaveText('Coffee after standup')
   const room = hash(sam)
   const samId = await picker(sam, 'Act as').getAttribute('title')
@@ -265,12 +265,28 @@ try {
     sam.waitForEvent('filechooser'),
     button(sam, 'Import').click(),
   ])
+  const imports = []
+  sam.on('request', (req) => {
+    if (new URL(req.url()).pathname === '/matrix/api/import') imports.push(req)
+  })
   await chooser.setFiles({
     name: 'superchat.json',
     mimeType: 'application/json',
     buffer: Buffer.from(json),
   })
-  await sam.waitForURL((url) => url.hash !== original && url.hash.startsWith('#'))
+  await sam.waitForURL((url) => url.hash !== original && url.hash.startsWith('#'), {
+    timeout: 310000,
+  })
+  assert.deepEqual(imports[0].postDataJSON().archive, archive)
+  if (bridge) assert.equal(imports.length, 1)
+  for (const [index, req] of imports.entries()) {
+    assert.equal(await req.headerValue('prefer'), bridge ? null : 'respond-async')
+    if (index) {
+      const body = req.postDataJSON()
+      assert.deepEqual(Object.keys(body), ['pending'])
+      assert.match(body.pending, /^[A-Za-z0-9_-]{43}$/)
+    }
+  }
   await ready(sam, 'meteor', 'sam')
   await expect(button(sam, 'Reconfirm all (5)')).toBeVisible()
   assert.notEqual(hash(sam).slice(1, 33), original.slice(1, 33))
@@ -330,6 +346,7 @@ try {
     })
     const [response] = await Promise.all([retired.waitForResponse(isOpen), retired.goto(link)])
     assert.ok([404, 410].includes(response.status()))
+    assert.equal(await response.request().headerValue('prefer'), null)
     await expect(
       retired.getByRole('heading', { name: 'This invitation is no longer available' }),
     ).toBeVisible()

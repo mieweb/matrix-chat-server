@@ -4,7 +4,7 @@ import { RECONFIRM, validReconfirmation } from '@mieweb/matrix-chat-server/revis
 import { validateArchive } from '../replay/archive.mjs'
 import { archiveEvents } from './archive.mjs'
 import { names, engines, maxSize } from './engines.mjs'
-import { workspaceSource } from './workspaces.mjs'
+import { workspaceJobs, workspaceSource } from './workspaces.mjs'
 
 const message = 'm.room.message'
 const visible = new Set([message, RECONFIRM, 'm.room.redaction'])
@@ -80,6 +80,7 @@ export function matrixLab({ engine, samples, provider }) {
     (archive) => create(samples, archive),
     process.env.MATRIX_LAB_PREPARE_SAMPLES === '1',
   )
+  const submit = workspaceJobs()
   let provisioning = 0
 
   async function joined(view, id, user, signal) {
@@ -280,6 +281,12 @@ export function matrixLab({ engine, samples, provider }) {
 
   return async function handle(request, action, data) {
     try {
+      if (action === 'import' || (action === 'open' && data.space === undefined)) {
+        if (request.headers.get('prefer') === 'respond-async') {
+          return await submit(action, data, () => lab(action, data))
+        }
+        if (Object.hasOwn(data, 'pending')) return refuse(400)
+      }
       if (action) return await lab(action, data)
       return await client(request, new URL(request.url), request.headers.get('x-lab-id'))
     } catch (error) {

@@ -50,12 +50,26 @@ try {
   assert.ok(['hono', 'fastify', 'meteor'].includes(defaultEngine))
 
   step = 'open isolated coffee workspace'
+  const requests = []
+  const isOpen = (r) => new URL(r.url()).pathname === '/matrix/api/open'
+  sam.on('request', (req) => {
+    if (isOpen(req)) requests.push(req)
+  })
   const [opening] = await Promise.all([
-    sam.waitForResponse((r) => new URL(r.url()).pathname === '/matrix/api/open'),
-    sam.goto(origin + '/matrix/' + query),
+    sam.waitForResponse((r) => isOpen(r) && r.status() !== 202, { timeout: 310000 }),
+    sam.goto(origin + '/matrix/' + query, { waitUntil: 'commit' }),
   ])
-  assert.ok(opening.ok())
-  assert.deepEqual(opening.request().postDataJSON(), bridge ? { transport } : {})
+  assert.equal(opening.status(), 200)
+  assert.deepEqual(requests[0].postDataJSON(), bridge ? { transport } : {})
+  if (bridge) assert.equal(requests.length, 1)
+  for (const [index, req] of requests.entries()) {
+    assert.equal(await req.headerValue('prefer'), bridge ? null : 'respond-async')
+    if (index) {
+      const body = req.postDataJSON()
+      assert.deepEqual(Object.keys(body), ['pending'])
+      assert.match(body.pending, /^[A-Za-z0-9_-]{43}$/)
+    }
+  }
   const workspace = await opening.json()
   const { engine, database, space, rooms } = workspace
   assert.equal(workspace.transport, transport)

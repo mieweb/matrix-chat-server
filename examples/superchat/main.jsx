@@ -17,7 +17,11 @@ if (location.pathname.startsWith('/matrix')) {
       </div>
       <h1>{location.hash ? 'Opening your shared chat…' : 'Preparing sample chats…'}</h1>
       <div className="d-progress" aria-hidden="true" />
-      <p>Connecting to the lab can take a few seconds.</p>
+      <p>
+        {location.hash
+          ? 'Checking your invitation…'
+          : 'Setting up the rooms can take a few minutes. Keep this tab open.'}
+      </p>
     </main>,
   )
 }
