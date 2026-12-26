@@ -1,3 +1,4 @@
+import { historyPath } from './history.js'
 import { sharedRooms } from './shared-rooms.js'
 import { outbox, queuedIds } from './outbox.js'
 import { eventId } from './pdu.js'
@@ -22,6 +23,8 @@ export interface FederationOptions {
   deviceTypes?: readonly string[]
   /** Explicitly allow the host to install signed, fixed-membership v11 rooms. */
   rooms?: boolean
+  /** Optional additional restriction on authorized peer history reads. */
+  allowHistory?: (roomId: string, origin: string) => boolean
 }
 
 const denied = () => new MatrixError(403, 'M_FORBIDDEN', 'Federation access denied')
@@ -125,7 +128,8 @@ export function federation(
     const transaction =
       method === 'PUT' &&
       /^\/_matrix\/federation\/v1\/send\/([a-zA-Z0-9_.~-]{1,255})$/.exec(pathname)
-    if (!transaction && !(method === 'GET' && pathname === profilePath)) throw unknown()
+    const history = shared && historyPath(method, pathname)
+    if (!history && !transaction && !(method === 'GET' && pathname === profilePath)) throw unknown()
     const content = transaction ? await payload(request) : undefined
     const uri = request.url.slice(url.origin.length)
     const origin = authenticate(
@@ -137,6 +141,10 @@ export function federation(
       },
     )
     await ready()
+    if (shared && history) {
+      if (config.allowHistory && !config.allowHistory(history.roomId, origin)) throw denied()
+      return shared.history(origin, history.roomId, history.kind, searchParams)
+    }
     if (transaction && content) {
       if (shared && Array.isArray(content.pdus) && content.pdus.length)
         return shared.receive(origin, transaction[1], content)

@@ -4,7 +4,8 @@ import { MatrixError } from '../errors.js'
 import { checkMessage } from '../rooms.js'
 import { RECONFIRM, validReconfirmation } from '../revisions.js'
 import { recordNotices, type PushHook } from '../notifications.js'
-import { roomStore } from '../room-store.js'
+import { fetchHistory, historyResponse, requirePartner } from './history.js'
+import { roomStore, type State } from '../room-store.js'
 import type { Storage } from '../storage.js'
 import { roomTransactionId, type outbox } from './outbox.js'
 import { publicKey, type Signer } from './signing.js'
@@ -39,7 +40,7 @@ function checkReview(room: Room, history: RoomEvent[], event: RoomEvent, scrubbe
   requireRoom(!intact.length || validReconfirmation(room.id, history, sender, { replies: intact }))
 }
 
-function apply(room: Room, pdu: Pdu, event: RoomEvent) {
+function apply(room: Room, pdu: Pdu, event: RoomEvent, erasedBy?: Pdu) {
   const history = causalHistory(room, pdu)
   const removed = new Set(
     history.filter((e) => e.type === 'm.room.redaction').map((e) => e.content.redacts),
@@ -49,32 +50,43 @@ function apply(room: Room, pdu: Pdu, event: RoomEvent) {
       .filter((e) => e.unsigned?.redacted_because && !removed.has(e.event_id))
       .map((e) => e.event_id),
   )
-  switch (event.type) {
-    case 'm.room.message':
-      // A concurrent redaction may already have scrubbed the target locally.
-      // Validate the edit's authorship without restoring any deleted content.
-      const visible = history.map((e) =>
-        scrubbed.has(e.event_id) ? { ...e, unsigned: undefined } : e,
-      )
-      checkMessage({ ...room, events: visible }, event.sender, event.content)
-      break
-    case RECONFIRM:
-      checkReview(room, history, event, scrubbed)
-      break
-    case 'm.room.redaction': {
-      const target = history.find((e) => e.event_id === event.content.redacts)
-      requireRoom(
-        target &&
-          target.state_key === undefined &&
-          target.type !== 'm.room.redaction' &&
-          (event.sender === room.creator || target.sender === event.sender),
-      )
-      target.content = {}
-      target.unsigned = { redacted_because: target.unsigned?.redacted_because ?? event }
-      break
+  if (erasedBy) {
+    requireRoom(
+      (event.type === 'm.room.message' || event.type === RECONFIRM) &&
+        event.state_key === undefined &&
+        erasedBy.content.redacts === event.event_id,
+    )
+    // Authorization of the redaction is checked below before commit. Never
+    // project an erased predecessor as evidence of a review.
+    event.unsigned = { redacted_because: clientEvent(erasedBy) }
+  } else {
+    switch (event.type) {
+      case 'm.room.message':
+        // A concurrent redaction may already have scrubbed the target locally.
+        // Validate the edit's authorship without restoring any deleted content.
+        const visible = history.map((e) =>
+          scrubbed.has(e.event_id) ? { ...e, unsigned: undefined } : e,
+        )
+        checkMessage({ ...room, events: visible }, event.sender, event.content)
+        break
+      case RECONFIRM:
+        checkReview(room, history, event, scrubbed)
+        break
+      case 'm.room.redaction': {
+        const target = history.find((e) => e.event_id === event.content.redacts)
+        requireRoom(
+          target &&
+            target.state_key === undefined &&
+            target.type !== 'm.room.redaction' &&
+            (event.sender === room.creator || target.sender === event.sender),
+        )
+        target.content = {}
+        target.unsigned = { redacted_because: target.unsigned?.redacted_because ?? event }
+        break
+      }
+      default:
+        throw invalid()
     }
-    default:
-      throw invalid()
   }
   link(room, pdu, event.event_id)
   room.events.push(event)
@@ -91,13 +103,96 @@ export function sharedRooms(
 ) {
   const store = roomStore(server, storage)
   const own = { keyId: signer.keyId, publicKey: publicKey(signer) }
-  const setup = roomSetup(
-    server,
-    signer,
-    (origin) => (origin === server ? own : peer(origin)),
-    active,
-  )
+  const pin = (origin: string) => (origin === server ? own : peer(origin))
+  const setup = roomSetup(server, signer, pin, active)
+
+  async function history(origin: string, roomId: string, kind: string, params: URLSearchParams) {
+    const { data } = await store.read()
+    const room = data.rooms.find((r) => r.id === roomId)
+    requirePartner(room, origin)
+    return historyResponse(room, server, kind, params)
+  }
+
+  async function applyBatch(data: State, position: number, events: Pdu[]) {
+    let installed = 0
+    const redactions = new Map(
+      events.filter((p) => p.type === 'm.room.redaction').map((p) => [p.content.redacts, p]),
+    )
+    for (const pdu of events) {
+      const room = data.rooms.find((r) => r.id === pdu.room_id)
+      requireRoom(room?.graph)
+      const event = clientEvent(pdu)
+      if (room.graph.links[event.event_id]) continue
+      const erasedBy = Object.keys(event.content).length
+        ? undefined
+        : redactions.get(event.event_id)
+      apply(room, pdu, event, erasedBy)
+      data.positions[event.event_id] = position
+      await recordNotices(data, event, server, push)
+      installed++
+    }
+    return installed
+  }
+
+  async function repair(roomId: string, destination: string) {
+    await ready()
+    const { data } = await store.read()
+    const room = data.rooms.find((r) => r.id === roomId)
+    requirePartner(room, destination)
+    const events = await fetchHistory(
+      roomId,
+      peer(destination),
+      pin,
+      new Set(Object.keys(room.graph.links)),
+    )
+    if (!events.length) return 0
+    let installed = 0
+    await store.update(async (latest, position) => {
+      requirePartner(
+        latest.rooms.find((r) => r.id === roomId),
+        destination,
+      )
+      installed = await applyBatch(latest, position, events)
+      return installed > 0
+    })
+    return installed
+  }
+
+  // Fetch outside the CAS loop. Never trust a remote sender's signature as
+  // a substitute for validating each predecessor against its causal state.
+  async function predecessors(data: State, origin: string, events: Pdu[]) {
+    const incoming = new Set(events.map(eventId))
+    const gaps = new Map<string, Set<string>>()
+    for (const pdu of events) {
+      const room = data.rooms.find((r) => r.id === pdu.room_id)
+      requirePartner(room, origin)
+      if (room.graph.links[eventId(pdu)]) continue
+      for (const ref of pdu.prev_events) {
+        if (room.graph.links[ref] || incoming.has(ref)) continue
+        const missing = gaps.get(room.id) ?? new Set<string>()
+        missing.add(ref)
+        gaps.set(room.id, missing)
+      }
+    }
+    const result: Pdu[] = []
+    requireRoom(gaps.size <= 4)
+    for (const [id, refs] of gaps) {
+      const room = data.rooms.find((r) => r.id === id)!
+      try {
+        result.push(
+          ...(await fetchHistory(id, peer(origin), pin, new Set(Object.keys(room.graph!.links)), [
+            ...refs,
+          ])),
+        )
+      } catch {
+        // Retain no partial changes or receipt. The original transaction can retry.
+        requireRoom(false)
+      }
+    }
+    return result
+  }
   const api = {
+    repair,
     async create(creator: string, invitees: readonly string[]) {
       await ready()
       return setup.create(creator, invitees)
@@ -187,6 +282,13 @@ export function sharedRooms(
       createHash('sha256').update(JSON.stringify(items)).digest('base64url')
     const receipt = digest([origin, txn])
     const fingerprint = digest(events.map(eventId))
+    const { data: snapshot } = await store.read()
+    const previous = snapshot.roomReceipts?.[receipt]
+    const batch = previous
+      ? []
+      : [...(await predecessors(snapshot, origin, events)), ...events].sort(
+          (a, b) => a.depth - b.depth,
+        )
     await store.update(async (data, position) => {
       const receipts = (data.roomReceipts ??= {})
       if (receipts[receipt]) {
@@ -196,15 +298,12 @@ export function sharedRooms(
       if (Object.keys(receipts).length >= 1024)
         throw new MatrixError(507, 'M_RESOURCE_LIMIT_EXCEEDED', 'Room receipt store is full')
       receipts[receipt] = fingerprint
-      for (const pdu of events) {
-        const room = data.rooms.find((r) => r.id === pdu.room_id)
-        requireRoom(room && room.graph && room.graph.destinations.includes(origin))
-        const event = clientEvent(pdu)
-        if (room.graph.links[event.event_id]) continue
-        apply(room, pdu, event)
-        data.positions[event.event_id] = position
-        await recordNotices(data, event, server, push)
-      }
+      for (const pdu of events)
+        requirePartner(
+          data.rooms.find((r) => r.id === pdu.room_id),
+          origin,
+        )
+      await applyBatch(data, position, batch)
       return true
     })
     return { pdus: Object.fromEntries(events.map((pdu) => [eventId(pdu), {}])) }
@@ -215,5 +314,5 @@ export function sharedRooms(
       (room.graph?.pending ?? []).map((tx) => roomTransactionId(tx.destination, tx.eventId)),
     )
   }
-  return { api, signEvent, receive, transfer, pending }
+  return { api, signEvent, receive, transfer, pending, history }
 }

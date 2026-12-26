@@ -7,6 +7,8 @@ import { clientEvent, countersignPdu, signPdu, verifyPdu, type Pdu } from './pdu
 import type { Signer } from './signing.js'
 
 export interface Graph {
+  /** Exact signed events retained for authenticated history reads. Older stores have links only. */
+  pdus?: Record<string, Pdu>
   base: string
   heads: string[]
   links: Record<string, { depth: number; prev: string[]; auth: string[] }>
@@ -42,6 +44,12 @@ function authIds(room: Room, next: Candidate) {
 
 export function link(room: Room, pdu: Pdu, id: string) {
   const graph = room.graph!
+  const pdus = (graph.pdus ??= {})
+  pdus[id] = pdu
+  if (pdu.type === 'm.room.redaction' && typeof pdu.content.redacts === 'string') {
+    const target = pdus[pdu.content.redacts]
+    if (target) pdus[pdu.content.redacts] = { ...target, content: {} }
+  }
   graph.links[id] = { depth: pdu.depth, prev: pdu.prev_events, auth: pdu.auth_events }
   graph.heads = [...graph.heads.filter((head) => !pdu.prev_events.includes(head)), id]
   if (graph.heads.length > 20)
