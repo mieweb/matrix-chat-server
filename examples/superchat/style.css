@@ -776,7 +776,7 @@ body {
     padding-inline: 4px;
     gap: 4px;
   }
-  .d-network .d-controls button:last-child {
+  .d-network .d-controls button:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
 }

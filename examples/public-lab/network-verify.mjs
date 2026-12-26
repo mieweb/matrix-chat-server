@@ -237,6 +237,52 @@ try {
   await network(alex)
   await expect(button(alex, 'Isolate Meteor')).toBeEnabled()
   await capture(alex, 'network-restored')
+
+  phase = 'recovering the last acknowledged edit without any queued delivery'
+  const history = alex.locator('#simulation details')
+  const lost = 'Can you cover both shifts next weekend?'
+  await history.locator('summary').click()
+  await change(alex, 'Simulate lost delivery', 'gap')
+  await edit(lost)
+  await expect(question(jordan)).toContainText(lost)
+  await expect
+    .poll(async () => {
+      const status = await api('network')
+      return status.missed && status.hosts.every((host) => host.pending === 0)
+    })
+    .toBe(true)
+  await expect(question(sam)).toContainText(shift)
+  await expect(answer(sam)).toContainText('Reconfirmed')
+  await compare(['fastify', 'hono'], 'history-gap')
+  await network(alex)
+  await expect(history).toContainText('Meteor missed one delivery')
+  await expect(button(alex, 'Repair history')).toBeDisabled()
+  await expect(alex.locator('[data-engine="meteor"]')).toContainText('1 missed')
+  await capture(alex, 'history-missed')
+  await alex.setViewportSize({ width: 390, height: 844 })
+  await alex
+    .locator('#simulation')
+    .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  await expect(button(alex, 'Restore network')).toBeInViewport()
+  await expect(button(alex, 'Repair history')).toBeInViewport()
+  await capture(alex, 'history-missed-phone')
+  await alex.setViewportSize(viewport)
+  await change(alex, 'Restore network', 'connected')
+  await compare(['fastify', 'hono'])
+  await network(alex)
+  if (!(await history.evaluate((el) => el.open))) await history.locator('summary').click()
+  await button(alex, 'Repair history').click()
+  await expect(history).toContainText('Recovered 1 event.')
+  await expect(question(sam)).toContainText(lost)
+  await expect(answer(sam)).toContainText('Needs review')
+  await expect(message(sam, car)).toContainText('Needs review')
+  await capture(alex, 'history-recovered')
+  await button(alex, 'Close tools').click()
+  await compare(names, 'history-converged')
+  assert.equal((await api('network', { repair: true })).recovered, 0)
+  console.log(
+    'Meteor recovered one missing edit with empty queues. Its older confirmations required review. A second check added no events.',
+  )
   assert.deepEqual(failures, [])
   console.log('All three queues drained. No browser or HTTP errors.')
 } catch (error) {
