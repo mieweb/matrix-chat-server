@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { createMemoryStorage, createMatrixServer, federationPublicKey } from '../dist/index.js'
+import { authorization } from '../dist/federation/signing.js'
+import { signPdu, eventId } from '../dist/federation/pdu.js'
+import {
+  CONTEXT,
+  RECONFIRM,
+  contextFor,
+  projectTimeline,
+  reconfirmationFor,
+} from '../dist/revisions.js'
+
+const text = (body) => ({ msgtype: 'm.text', body })
+const route = '/_matrix/client/v3/'
+function host(serverName, id) {
+  const signer = { keyId: 'ed25519:rooms', privateKey: generateKeyPairSync('ed25519').privateKey }
+  const pin = { serverName, keyId: signer.keyId, publicKey: federationPublicKey(signer) }
+  return { serverName, id, signer, pin, user: '@' + id + ':' + serverName }
+}
+
+async function pair() {
+  const alice = host('a.test', 'alice'),
+    sam = host('b.test', 'sam')
+  for (const h of [alice, sam]) {
+    const other = h === alice ? sam : alice
+    const storage = createMemoryStorage()
+    h.start = (rooms = true) =>
+      createMatrixServer({
+        serverName: h.serverName,
+        storage,
+        identity: { authenticate: (id) => ({ id }), isActive: (id) => id === h.id },
+        federation: { signer: h.signer, peers: [other.pin], rooms },
+      })
+    h.chat = h.start()
+    h.api = h.chat.federation.rooms
+    const { access_token } = await h.chat.exchange(h.id)
+    h.request = async (path, method = 'GET', body, status = 200) => {
+      const res = await h.chat.handle(
+        new Request('https://' + h.serverName + route + path, {
+          method,
+          headers: { authorization: 'Bearer ' + access_token },
+          body: JSON.stringify(body),
+        }),
+      )
+      assert.equal(res.status, status, path)
+      return res.json()
+    }
+    h.received = async (pdus, status = 200, txn = randomUUID()) => {
+      const uri = '/_matrix/federation/v1/send/' + txn
+      const body = { origin: other.serverName, origin_server_ts: Date.now(), edus: [], pdus }
+      const header = authorization(
+        { origin: other.serverName, destination: h.serverName, method: 'PUT', uri, content: body },
+        other.signer,
+      )
+      const res = await h.chat.handle(
+        new Request('https://' + h.serverName + uri, {
+          method: 'PUT',
+          headers: { authorization: header },
+          body: JSON.stringify(body),
+        }),
+      )
+      assert.equal(res.status, status, uri)
+      return res.json()
+    }
+    h.pending = async () =>
+      JSON.parse((await storage.read(h.serverName + '/rooms')).data).rooms[0].graph.pending.map(
+        (tx) => tx.pdu,
+      )
+  }
+  const invite = await alice.api.create(alice.user, [sam.user])
+  const state = await sam.api.join(invite, sam.user)
+  const room = state[0].room_id
+  for (const h of [alice, sam]) {
+    assert.equal(await h.api.install(state), room)
+    h.path = 'rooms/' + encodeURIComponent(room) + '/'
+    h.send = async (body, type = 'm.room.message', status = 200, txn = randomUUID()) =>
+      (await h.request(h.path + 'send/' + type + '/' + txn, 'PUT', body, status)).event_id
+    h.timeline = async () => (await h.request('sync')).rooms.join[room].timeline.events
+    h.view = async () => projectTimeline(room, await h.timeline())
+  }
+  return { alice, sam, state, invite, room }
+}
+
+function change(pdu, host, patch) {
+  const { signatures, hashes, ...input } = pdu
+  return signPdu({ ...input, ...patch }, host.serverName, host.signer)
+}
+
+test('only the host can approve a complete, immutable invitation chain with active local members', async () => {
+  const { alice, sam, state, invite, room } = await pair()
+  assert.equal(await alice.api.install(state), room)
+  await assert.rejects(sam.api.install(invite))
+  await assert.rejects(sam.api.join(invite, alice.user))
+  await assert.rejects(alice.api.create(alice.user, ['@visitor:third.test']))
+  const fake = structuredClone(state)
+  fake[2].content.invite = 0
+  await assert.rejects(sam.api.install(fake))
+  const localOnly = change(state[0], alice, {
+    content: { room_version: '11', 'm.federate': false },
+  })
+  await assert.rejects(sam.api.install([localOnly, ...state.slice(1)]))
+  const changed = change(state[2], alice, { content: { ...state[2].content, ban: '50' } })
+  await assert.rejects(sam.api.install([state[0], state[1], changed, ...state.slice(3)]))
+  await sam.request(sam.path + 'leave', 'POST', {}, 403)
+  await alice.request(alice.path + 'invite', 'POST', { user_id: '@visitor:third.test' }, 403)
+  await sam.chat.revokeUser('sam', { retire: true })
+  await assert.rejects(sam.api.install(state))
+})
+
+test('signed but unauthorized history, wrong auth, missing predecessors and changed retries cannot enter sync', async () => {
+  const { alice, sam, room, state } = await pair()
+  const q = await alice.send(text('Original'))
+  const [first] = await alice.pending()
+  assert.equal(q, eventId(first))
+  const wrongAuthor = change(first, alice, { sender: '@uninvited:a.test' })
+  const wrongAuth = change(first, alice, { auth_events: [] })
+  const wrongBase = change(first, alice, {
+    depth: state.length,
+    prev_events: [eventId(state.at(-2))],
+  })
+  const wrongRoom = change(first, alice, { room_id: '!other:a.test' })
+  const stateChange = change(first, alice, {
+    state_key: sam.user,
+    type: 'm.room.member',
+    content: { membership: 'leave' },
+  })
+  const forged = structuredClone(first)
+  forged.content.body = 'Different'
+  for (const invalid of [wrongAuthor, wrongAuth, wrongBase, wrongRoom, stateChange, forged])
+    await sam.received([invalid], 403)
+  const second = await alice.send(text('Next'))
+  const later = (await alice.pending())[1]
+  await sam.received([later], 403)
+  await sam.received([first, wrongAuth], 403)
+  assert.deepEqual(await sam.view(), [])
+  const tx = randomUUID()
+  const receipt = await sam.received([first], 200, tx)
+  assert.deepEqual(receipt, { pdus: { [q]: {} } })
+  assert.deepEqual(await sam.received([first], 200, tx), receipt)
+  await sam.received([later], 403, tx)
+  await sam.received([first, later])
+  await sam.received([later])
+  assert.deepEqual(
+    (await sam.view()).map((x) => x.id),
+    [q, second],
+  )
+  assert.equal((await sam.request('joined_rooms')).joined_rooms[0], room)
+  sam.chat = sam.start(false)
+  await sam.send(text('Disabled'), undefined, 403)
+  await sam.received([first], 400)
+})
+
+test('concurrent local and remote commits survive a retry and do not trust a remote clock', async () => {
+  const { alice, sam } = await pair()
+  await alice.send(text('First'))
+  const [first] = await alice.pending()
+  const future = change(first, alice, { origin_server_ts: 8.64e15 })
+  await sam.received([future])
+  const id = await sam.send(text('My answer'))
+  assert.ok(
+    (await sam.timeline()).find((e) => e.event_id === id).origin_server_ts <= Date.now() + 10,
+  )
+  const txn = randomUUID()
+  const [one, two] = await Promise.all([
+    sam.send(text('Retry'), undefined, 200, txn),
+    sam.send(text('Retry'), undefined, 200, txn),
+    sam.received([first]),
+  ])
+  assert.equal(one, two)
+  assert.equal((await sam.view()).length, 4)
+  assert.equal((await sam.pending()).length, 2)
+})
+
+for (const erase of ['question', 'edit', 'reply']) {
+  test(
+    'a concurrent redaction of the ' +
+      erase +
+      ' cannot promote a confirmation or block later delivery',
+    async () => {
+      const { alice, sam } = await pair()
+      const question = await alice.send(text('Coffee?'))
+      await sam.received(await alice.pending())
+      const reply = await sam.send({
+        ...text('Yes'),
+        'm.relates_to': { rel_type: 'm.thread', event_id: question },
+        [CONTEXT]: contextFor(await sam.view(), question),
+      })
+      await alice.received(await sam.pending())
+      const edit = await alice.send({
+        ...text('* New question'),
+        'm.new_content': text('New question'),
+        'm.relates_to': { rel_type: 'm.replace', event_id: question },
+      })
+      await sam.received((await alice.pending()).slice(-1))
+      const review = reconfirmationFor(await sam.view(), [reply])
+      await sam.send(review, RECONFIRM)
+      const before = (await sam.pending()).at(-1)
+      const invalid = change(before, sam, {
+        content: { replies: [{ ...review.replies[0], event_id: question }] },
+      })
+      await alice.received([invalid], 403)
+      await alice.send({ redacts: { question, edit, reply }[erase] }, 'm.room.redaction')
+      await sam.received((await alice.pending()).slice(-1))
+      await alice.received([invalid], 403)
+      await alice.received([before])
+      const next = await sam.send({ ...text('New topic'), [CONTEXT]: [] })
+      await alice.received((await sam.pending()).slice(-1))
+      const rows = await alice.view()
+      assert.deepEqual(rows, await sam.view())
+      assert.equal(rows.find((r) => r.id === next).text, 'New topic')
+      assert.notEqual(rows.find((r) => r.id === reply)?.metadata.review, 'reconfirmed')
+    },
+  )
+}

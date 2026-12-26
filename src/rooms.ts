@@ -41,22 +41,30 @@ export function roomState(room: Room): RoomEvent[] {
   return [...latest.values()]
 }
 
-// This local pilot uses opaque IDs. It does not construct signed federation PDUs.
+// Local-only rooms use opaque IDs. Shared rooms derive IDs from signed events.
 function opaqueId() {
   return randomBytes(32).toString('base64url')
 }
 
 function append(ctx: RoomContext, room: Room, type: string, content: Content, stateKey?: string) {
+  // A remote clock cannot advance this sender’s edit timestamps.
+  const previous = room.graph
+    ? room.events.findLast((e) => e.sender === ctx.userId)
+    : room.events.at(-1)
   const event: RoomEvent = {
     event_id: '$' + (type === 'm.room.create' ? room.id.slice(1) : opaqueId()),
     room_id: room.id,
     sender: ctx.userId,
-    origin_server_ts: Math.max(ctx.now, (room.events.at(-1)?.origin_server_ts ?? -1) + 1),
+    origin_server_ts: Math.max(ctx.now, (previous?.origin_server_ts ?? -1) + 1),
     type,
     content,
     ...(stateKey === undefined ? {} : { state_key: stateKey }),
   }
   if (stateKey === undefined && type !== REDACTION) ctx.validateEvent(room.events, event)
+  if (room.graph) {
+    if (!ctx.signEvent) throw new MatrixError(403, 'M_FORBIDDEN', 'Room federation disabled')
+    ctx.signEvent(room, event)
+  }
   room.events.push(event)
   return event
 }
@@ -185,7 +193,7 @@ function checkText(body: Content) {
     'Expected a non-empty m.text message',
   )
 }
-function checkMessage(room: Room, sender: string, content: Content) {
+export function checkMessage(room: Room, sender: string, content: Content) {
   checkText(content)
   const relation = content['m.relates_to']
   check(relation === undefined || object(relation))
@@ -259,7 +267,11 @@ export function handleRoom(ctx: RoomContext): Content | RoomEvent[] | undefined 
   if (!join && (route !== 'rooms' || !(memberAction || write || read))) return
   const room = data.rooms.find((r) => r.id === id)
   if (!room) missing()
-  if (join || memberAction) return changeMembership(ctx, room, join ? 'join' : op)
+  if (join || memberAction) {
+    // The signed membership of a provisioned room is fixed for this pilot.
+    permit(!room.graph)
+    return changeMembership(ctx, room, join ? 'join' : op)
+  }
   permit(membership(room, userId) === 'join')
   if (write) return send(ctx, room)
   if (op === 'messages') return messages(room, query)

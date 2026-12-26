@@ -10,6 +10,7 @@ export interface RoomEvent {
   unsigned?: Content
 }
 export interface Room {
+  graph?: import('./federation/room-graph.js').Graph
   id: string
   creator: string
   events: RoomEvent[]
@@ -28,5 +29,6 @@ export interface RoomContext {
   query: URLSearchParams
   body: Content
   now: number
+  signEvent?: (room: Room, event: RoomEvent) => void
   validateEvent: (previous: RoomEvent[], next: RoomEvent) => void // throws on invalid reconfirm
 }

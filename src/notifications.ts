@@ -3,7 +3,7 @@ import { affectedAuthors } from './revisions.js'
 import { membership } from './rooms.js'
 import type { RoomEvent } from './model.js'
 import type { Options } from './index.js'
-import type { State } from './timeline.js'
+import type { State } from './room-store.js'
 
 export interface ReviewNotice {
   roomId: string
@@ -20,11 +20,20 @@ export interface NoticeRow extends ReviewNotice {
   pending: boolean
   lease?: { owner: string; expires: number }
 }
-export async function recordNotices(data: State, event: RoomEvent, push?: PushHook) {
+export async function recordNotices(
+  data: State,
+  event: RoomEvent,
+  serverName: string,
+  push?: PushHook,
+) {
   if (event.type !== 'm.room.message' || !event.content['m.new_content']) return
   const room = data.rooms.find((r) => r.id === event.room_id)!
   for (const recipient of affectedAuthors(room.id, room.events, event.event_id)) {
-    if (membership(room, recipient) !== 'join') continue
+    if (
+      recipient.slice(recipient.indexOf(':') + 1) !== serverName ||
+      membership(room, recipient) !== 'join'
+    )
+      continue
     const pending = (await push?.subscribed(recipient, room.id)) ?? false
     ;(data.notices ??= []).push({
       recipient,
@@ -42,6 +51,7 @@ export function delivery<S>(
   options: Options<S>,
   key: string,
   read: () => Promise<{ data: State; version: number }>,
+  isActive: (id: string) => Promise<boolean>,
 ) {
   const { push, storage, identity } = options
   return async function deliverPending() {
@@ -65,7 +75,7 @@ export function delivery<S>(
         room.events.some(
           (event) => event.event_id === editId && !event.unsigned?.redacted_because,
         ) &&
-        (await identity.isActive(localId)) &&
+        (await isActive(localId)) &&
         (!identity.authorize ||
           (await identity.authorize(localId, {
             method: 'GET',
