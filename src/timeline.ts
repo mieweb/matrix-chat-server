@@ -190,7 +190,7 @@ export function timeline<S>(
 ) {
   const { serverName, identity, storage } = options
   const inbox = native?.devices
-  const { key, read, commit } = roomStore(serverName, storage)
+  const { read, commit } = roomStore(serverName, storage)
   const route = async (request: Request, url: URL) => {
     const { method, headers, signal } = request
     const path = segments(url.pathname)
@@ -214,7 +214,11 @@ export function timeline<S>(
       if (setup) return setup
       if (path[0] === 'user' && path[2] === 'filter')
         return filters(storage, serverName, userId).route(method, path, body)
-      const { data, version } = await read()
+      // Message transactions include the room ID. Keep the rest of the
+      // directory untouched when projecting a single room for a client.
+      const only =
+        (method === 'GET' || method === 'PUT') && path[0] === 'rooms' ? path[1] : undefined
+      const { data, version } = await read(only)
       if (watching) {
         limit ??= await filters(storage, serverName, userId).limit(query)
         const { body: result, changed } = await sync(
@@ -299,7 +303,7 @@ export function timeline<S>(
         await recordNotices(data, event, serverName, options.push)
       }
       await resolve(headers)
-      if (await commit(data, version)) return result
+      if (await commit(data, version, only)) return result
       // Only a definite CAS loss may retry. Re-evaluate both host policy and
       // membership, preserving the original event references and transaction.
       if (++conflicts >= 12)
@@ -307,5 +311,5 @@ export function timeline<S>(
       await delay(conflicts * 2, undefined, { signal })
     }
   }
-  return { route, deliverPending: delivery(options, key, read, isActive) }
+  return { route, deliverPending: delivery(options, read, commit, isActive) }
 }

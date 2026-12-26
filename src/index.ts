@@ -77,3 +77,4 @@ export function createMatrixServer<Session>(options: Options<Session>) {
 }
 export { createDocumentStorage, type StorageDocument, type DocumentCollection } from './document.js'
 export { createSQLiteStorage } from './sqlite.js'
+export { createEventStorage, type EventStorage } from './event-storage.js'
