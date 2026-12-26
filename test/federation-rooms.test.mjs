@@ -214,3 +214,61 @@ for (const erase of ['question', 'edit', 'reply']) {
     },
   )
 }
+
+test('reordered and repeated federation transactions converge without confirming an unseen edit', async () => {
+  const { alice, sam } = await pair()
+  const question = await alice.send({ ...text('Coffee?'), [CONTEXT]: [] })
+  await sam.received(await alice.pending())
+  const reply = await sam.send({
+    ...text('Yes'),
+    'm.relates_to': { rel_type: 'm.thread', event_id: question },
+    [CONTEXT]: contextFor(await sam.view(), question),
+  })
+  await alice.received(await sam.pending())
+  const edit = (body) =>
+    alice.send({
+      ...text('* ' + body),
+      'm.new_content': text(body),
+      'm.relates_to': { rel_type: 'm.replace', event_id: question },
+    })
+  await edit('Coffee after standup?')
+  await sam.received((await alice.pending()).slice(-1))
+
+  // Pause both delivery workers. Sam's confirmation now depends on an
+  // additional message Alice has never seen. Alice edits independently.
+  await sam.send({ ...text('Different topic'), [CONTEXT]: [] })
+  const snapshot = reconfirmationFor(await sam.view(), [reply])
+  const confirmation = await sam.send(snapshot, RECONFIRM)
+  const latest = await edit('Will you cover my shift?')
+  const [parent, proof] = (await sam.pending()).slice(-2)
+  const update = (await alice.pending()).slice(-1)
+  const tx = randomUUID()
+  await alice.received([proof], 403, tx)
+  assert.ok(!(await alice.timeline()).some((e) => e.event_id === confirmation))
+  await sam.received(update)
+  await sam.received(update)
+  await alice.received([parent])
+  const receipt = await alice.received([proof], 200, tx)
+  assert.deepEqual(await alice.received([proof], 200, tx), receipt)
+  await alice.received([proof])
+  await sam.send(snapshot, RECONFIRM, 409)
+
+  async function compare() {
+    const left = await alice.timeline()
+    const right = await sam.timeline()
+    const byId = (events) => new Map(events.map((e) => [e.event_id, e]))
+    assert.equal(byId(left).size, left.length)
+    assert.equal(byId(right).size, right.length)
+    assert.deepEqual(byId(left), byId(right))
+    const members = (events) => events.filter((e) => e.type === 'm.room.member')
+    assert.deepEqual(members(left), members(right))
+    assert.deepEqual(await alice.view(), await sam.view())
+    return (await alice.view()).find((row) => row.id === reply)
+  }
+  const stale = await compare()
+  assert.equal(stale.metadata.review, 'needs_review')
+  assert.equal(stale.metadata.reviewedContext[0].revision_id, latest)
+  const fresh = await sam.send(reconfirmationFor(await sam.view(), [reply]), RECONFIRM)
+  await alice.received((await sam.pending()).slice(-1))
+  assert.equal((await compare()).metadata.reconfirmationId, fresh)
+})
