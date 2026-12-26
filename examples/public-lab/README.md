@@ -48,7 +48,8 @@ Open **Tools → Room membership** in a native workspace with all links restored
 1. Choose **Invite Sam**. Meteor now holds a signed invitation. Sam cannot read history yet.
 2. Choose **Join as Sam**. Meteor signs the join and retrieves verified history. All three hosts must report the same membership event.
 3. Choose **Leave as Sam**, then invite and join again. Choose **Remove Sam**. Both remaining hosts must agree on the change and Meteor must deny Sam access.
-4. Use a fresh workspace to start over. The shared status panel follows the latest verified step. The same test can be run with [three browser sessions](membership-verify.mjs).
+4. Invite Sam back and join again. Select **Run leave and removal together**. Sam leaves on Meteor while Alex removes Sam on Fastify. Neither sees the other change until both decisions are signed. Hono receives the departure first. Fastify already has the removal. The panel shows the winner only after both report the same event ID and Meteor denies Sam access. See [state resolution](../../docs/dynamic-membership.md#resolve-a-split).
+5. Use a fresh workspace to start over. The shared status panel follows the latest verified step. The same test can be run with [three browser sessions](membership-verify.mjs).
 
 The [native membership API](../../docs/dynamic-membership.md) lets applications invite users on configured partner servers. The lab restricts the exercise to test roles on its three pinned servers. No participant can supply an arbitrary destination or change an existing sample's membership.
 
