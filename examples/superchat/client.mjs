@@ -57,6 +57,17 @@ async function labRequest(action, body, { prepare = false, signal } = {}) {
   }
 }
 
+export async function networkRequest(space, roomId, mode, localOnly, signal) {
+  const data = { space, roomId }
+  if (mode) data.mode = mode
+  else if (localOnly) data.localOnly = true
+  const result = await labRequest('network', JSON.stringify(data), {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+  })
+  if (!result.ok) throw new Error('Network simulation unavailable')
+  return result.json()
+}
+
 export async function openLab(requestedTransport) {
   if (!/^\/matrix\/?$/.test(location.pathname)) return (await fetch('/demo')).json()
   const link = /^#([a-f0-9]{32})\/([^/]+)$/.exec(location.hash)

@@ -1,6 +1,6 @@
 // Preserve an index of live workspaces so a process restart also resumes
 // a committed send whose client never received the HTTP acknowledgement.
-export function delivery(storage, runtime, destinations) {
+export function delivery(storage, runtime, destinations, paused = () => false) {
   const key = 'native/active'
   const workers = new Map()
   let closed = false
@@ -28,6 +28,12 @@ export function delivery(storage, runtime, destinations) {
       workers.set(id, task)
       async function drain(retry = 0) {
         if (closed || Date.now() >= expires) return workers.delete(id)
+        // Leave transactions in the durable queue until this workspace's
+        // link recovers. Checking the switch does not touch the database.
+        if (paused(scope, destination)) {
+          task.timer = setTimeout(drain, 500).unref()
+          return
+        }
         task.again = false
         try {
           const chat = runtime(scope, expires)

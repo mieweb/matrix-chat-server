@@ -122,7 +122,9 @@ export async function createLab({
     if (method === 'GET' && pathname === '/_matrix/client/versions') return empty.handle(request)
     if (method === 'POST' && pathname === '/matrix/api/internal')
       return bridgeAllowed ? peers.internal(request) : error(404, 'Unknown route')
-    const action = /^\/matrix\/api\/(open|session|export|import|compare)$/.exec(pathname)?.[1]
+    const action = /^\/matrix\/api\/(open|session|export|import|compare|network)$/.exec(
+      pathname,
+    )?.[1]
     if (method === 'POST' && action) {
       const data = await request.json().catch(() => null)
       if (!data || Array.isArray(data) || typeof data !== 'object')
@@ -134,6 +136,7 @@ export async function createLab({
         if (!native) return error(503, 'Matrix unavailable')
         return native(request, action, data)
       }
+      if (action === 'network') return error(404, 'Unknown workspace')
       if (!bridgeAllowed) return error(404, 'Bridge unavailable')
       let workspace
       if (action === 'import') {

@@ -61,7 +61,7 @@ export async function serveMatrix(req, res, engine) {
       return fail(cause.code === 'ENOENT' ? 404 : 503)
     }
   }
-  const action = /^\/matrix\/api\/(open|session|export|import|compare)$/.exec(path)?.[1]
+  const action = /^\/matrix\/api\/(open|session|export|import|compare|network)$/.exec(path)?.[1]
   if (
     action
       ? req.method !== 'POST'

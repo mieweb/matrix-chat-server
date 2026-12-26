@@ -8,7 +8,14 @@ import test from 'node:test'
 import { createMemoryStorage } from '../dist/index.js'
 import { createLab } from '../examples/public-lab/lab.mjs'
 import { loadNativeConfig } from '../examples/public-lab/native/config.mjs'
-import { call, setupPath, clientPath, listen } from '../examples/public-lab/native/https.mjs'
+import {
+  call,
+  setupPath,
+  networkPath,
+  clientPath,
+  listen,
+} from '../examples/public-lab/native/https.mjs'
+import { simulation } from '../examples/public-lab/native/network.mjs'
 import { delivery } from '../examples/public-lab/native/delivery.mjs'
 
 test('a lab peer needs the approved certificate to bootstrap or select a role', async (t) => {
@@ -23,7 +30,8 @@ test('a lab peer needs the approved certificate to bootstrap or select a role', 
   config.port = 0
   const server = await listen(config, {
     setup: () => ({ ok: true }),
-    client: () => Response.json({ ok: true }),
+    network: () => ({ ok: true }),
+    client: (_, source) => Response.json({ ok: source === 'meteor' }),
   })
   t.after(() => {
     server.closeAllConnections()
@@ -33,6 +41,7 @@ test('a lab peer needs the approved certificate to bootstrap or select a role', 
   caller.peers.hono.baseUrl = 'https://127.0.0.1:' + server.address().port
   for (const [path, options] of [
     [setupPath, { method: 'PUT', body: {} }],
+    [networkPath, { method: 'PUT', body: {} }],
     [clientPath + 'sync', { method: 'GET' }],
   ]) {
     assert.deepEqual(await call(caller, 'hono', path, options), { ok: true })
@@ -136,6 +145,13 @@ async function checkOutage(t, config) {
     }),
   )
   assert.equal((await shared.json()).transport, 'bridge')
+  const simulation = await handle(
+    new Request('http://local/matrix/api/network', {
+      method: 'POST',
+      body: JSON.stringify({ space, mode: 'offline' }),
+    }),
+  )
+  assert.equal(simulation.status, 404)
 }
 
 test('restart spaces out recovery reads and closing cancels remaining batches', async (t) => {
@@ -164,4 +180,56 @@ test('restart spaces out recovery reads and closing cancels remaining batches', 
   worker.close()
   t.mock.timers.tick(32000)
   assert.equal(seen.length, 4)
+})
+
+test('a simulation expires without a browser, restoring only the affected workspace', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+  const peers = {
+    hono: { serverName: 'h' },
+    fastify: { serverName: 'f' },
+    meteor: { serverName: 'm' },
+  }
+  const links = simulation(
+    { peers },
+    'hono',
+    async () => ({ expires: 999999 }),
+    () => ({ federation: { pending: async () => 1 } }),
+  )
+  const scope = 'b'.repeat(64)
+  await links.local({ scope, mode: 'meteor', expiresAt: 601000 })
+  assert.equal(links.paused(scope, 'm'), true)
+  assert.equal(links.paused(scope, 'f'), false)
+  assert.equal(links.paused('c'.repeat(64), 'm'), false)
+  await assert.rejects(links.receive(scope, 'm'), { status: 503 })
+  const calls = []
+  const worker = delivery(
+    createMemoryStorage(),
+    () => ({
+      federation: {
+        flush: async (destination) => {
+          calls.push(destination)
+          return 0
+        },
+      },
+    }),
+    ['m', 'f'],
+    links.paused,
+  )
+  t.after(worker.close)
+  t.mock.timers.tick(599100)
+  worker.schedule(scope, 999999)
+  t.mock.timers.tick(1)
+  assert.deepEqual(calls, ['f'])
+  t.mock.timers.tick(1000)
+  assert.deepEqual(calls, ['f', 'm'])
+  assert.equal(links.blocked(scope, 'meteor'), false)
+  await assert.rejects(links.local({ scope, mode: 'offline', expiresAt: Date.now() + 600001 }), {
+    status: 400,
+  })
+  await assert.rejects(links.network({ space: 'x', mode: 'offline', localOnly: true }), {
+    status: 400,
+  })
+  await assert.rejects(links.network({ space: 'x', mode: 'connected', destination: 'arbitrary' }), {
+    status: 400,
+  })
 })

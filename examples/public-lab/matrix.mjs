@@ -129,6 +129,10 @@ export function matrixLab({ engine, samples, provider }) {
     const room = rooms.find((r) => r.id === data.roomId)
     if (!room) return refuse(404)
     const id = room.id
+    if (action === 'network') {
+      if (!provider.network) return refuse(404)
+      return reply(await provider.network(data))
+    }
     if (action === 'session') {
       const person = room.people.find((p) => p.id === data.actor)
       if (!person) return refuse(403)
@@ -241,6 +245,8 @@ export function matrixLab({ engine, samples, provider }) {
     if (op === 'send' && ![message, RECONFIRM].includes(target)) return refuse(403)
     const body = await request.json().catch(() => null)
     if (!body || Array.isArray(body) || typeof body !== 'object') return refuse(400)
+    // A role always writes at its home, even when viewing through another app.
+    if (user.blocked?.()) return refuse(409)
     const events = await history(user, id, signal)
     if (
       events.length >= session.eventLimit ||

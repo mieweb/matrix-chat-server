@@ -11,7 +11,13 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { MongoClient } from 'mongodb'
-import { CONTEXT, RECONFIRM, projectTimeline, reconfirmationFor } from '../dist/revisions.js'
+import {
+  CONTEXT,
+  RECONFIRM,
+  contextFor,
+  projectTimeline,
+  reconfirmationFor,
+} from '../dist/revisions.js'
 
 const { MATRIX_CHIMERA_URI: chimera, MATRIX_MONGO_URI: mongo, SUPERCHAT_SAMPLES } = process.env
 const loopback = '127.0.0.1'
@@ -137,7 +143,7 @@ function launch(executable, args, cwd, vars) {
   }
 }
 
-async function request(origin, path, body, headers = {}) {
+async function request(origin, path, body, headers = {}, status = 200) {
   const method = body === undefined ? 'GET' : path.startsWith('/matrix/api/') ? 'POST' : 'PUT'
   const response = await fetch(origin + path, {
     method,
@@ -146,7 +152,7 @@ async function request(origin, path, body, headers = {}) {
     headers: { ...headers, 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
-  assert.equal(response.status, 200, method + ' ' + path.split('/')[1] + ' on ' + origin)
+  assert.equal(response.status, status, method + ' ' + path.split('/')[1] + ' on ' + origin)
   return response.json()
 }
 
@@ -157,21 +163,23 @@ async function client(origin, space, id, actor) {
     actor,
   })
   const headers = { 'X-Lab-Id': space, authorization: 'Bearer ' + access_token }
-  const room = (path, body) =>
+  const room = (path, body, status) =>
     request(
       origin,
       '/_matrix/client/v3/rooms/' + encodeURIComponent(id) + '/' + path,
       body,
       headers,
+      status,
     )
   return {
-    send: (type, body) =>
-      room('send/' + type + '/' + randomUUID(), body).then((result) => result.event_id),
-    async until(eventId) {
+    send: (type, body, status) =>
+      room('send/' + type + '/' + randomUUID(), body, status).then((result) => result.event_id),
+    async until(...ids) {
       const deadline = Date.now() + 60000
       do {
         const { chunk } = await room('messages?dir=f&limit=100')
-        if (!eventId || chunk.some((e) => e.event_id === eventId)) return projectTimeline(id, chunk)
+        if (ids.every((id) => chunk.some((e) => e.event_id === id)))
+          return projectTimeline(id, chunk)
         await delay(250)
       } while (Date.now() < deadline)
       throw Error('Room history did not catch up')
@@ -212,7 +220,152 @@ async function durableEvents({ sqlite, space, id, names }) {
   }
 }
 
-test('native Hono, Fastify and Meteor recover a shared room after Meteor stops', async (t) => {
+const message = 'm.room.message'
+const text = (body) => ({ msgtype: 'm.text', body, [CONTEXT]: [] })
+const editQuestion = (alex, root, body) =>
+  alex.send(message, {
+    ...text('* ' + body),
+    'm.new_content': text(body),
+    'm.relates_to': { rel_type: 'm.replace', event_id: root.id },
+  })
+
+// Keep all three applications running. Each user reads and writes at their
+// own homeserver while the lab interrupts delivery of signed room events.
+async function partition(t, urls, { space, id, root, samId, clients }) {
+  const [jordan, alex, sam] = clients
+  const path = '/matrix/api/network'
+  const address = { space, roomId: id }
+  const network = (mode, i = 0) => request(urls[i], path, { ...address, mode })
+  async function compare(room = address) {
+    const { results } = await request(urls[0], '/matrix/api/compare', room)
+    return results.filter((row) => !row.match).map((row) => row.engine)
+  }
+  async function restore() {
+    await network('connected', 2)
+    const deadline = Date.now() + 60000
+    do {
+      const { mode, hosts, expiresAt } = await network()
+      assert.equal(mode, 'connected')
+      assert.equal(expiresAt, null)
+      if (hosts.length === 3 && hosts.every((h) => h.pending === 0)) {
+        assert.deepEqual(await compare(), [])
+        return
+      }
+      await delay(250)
+    } while (Date.now() < deadline)
+    throw Error('The three delivery queues did not drain')
+  }
+
+  await request(urls[0], path, { ...address, mode: 'mixed' }, {}, 400)
+  await request(
+    urls[0],
+    path,
+    { ...address, space: '00f' + '0'.repeat(29), mode: 'offline' },
+    {},
+    404,
+  )
+  assert.equal((await network()).mode, 'connected')
+  const proxy = await client(urls[1], space, id, 'sam')
+  const before = await sam.until()
+  const yes = before.find((r) => r.participantId === samId)
+  const stale = reconfirmationFor(before, [yes.id])
+  const split = await network('meteor', 1)
+  assert.ok(split.expiresAt > Date.now() && split.expiresAt <= Date.now() + 600000)
+  assert.equal((await network(undefined, 2)).mode, 'meteor')
+  await proxy.send(message, text('Cannot proxy through a broken link'), 409)
+
+  const edit = await editQuestion(alex, root, 'Can you cover my shift on Friday?')
+  const changed = await jordan.until(edit)
+  const reply = await jordan.send(message, {
+    ...text('Friday works.'),
+    [CONTEXT]: contextFor(changed, root.id),
+  })
+  await alex.until(reply)
+  const old = await sam.send(RECONFIRM, stale)
+  const pickup = await sam.send(message, {
+    ...text('I’ll pick you up at ten.'),
+    [CONTEXT]: contextFor(before, root.id),
+  })
+  const island = await sam.until(old, pickup)
+  const review = (rows, id) => rows.find((row) => row.id === id).metadata.review
+  assert.equal(review(island, yes.id), 'reconfirmed')
+  assert.equal(review(island, pickup), 'current')
+  assert.equal(
+    island.find((r) => r.id === root.id).metadata.revisionId,
+    stale.replies[0].context[0].revision_id,
+  )
+  assert.ok(!island.some((r) => r.id === reply))
+  for (const user of [jordan, alex]) {
+    const rows = await user.until()
+    assert.equal(review(rows, yes.id), 'needs_review')
+    assert.ok(!rows.some((r) => r.id === pickup))
+  }
+  const { hosts } = await network()
+  assert.deepEqual(new Set(hosts.map((h) => h.engine)), new Set(engines))
+  assert.ok(hosts.every((h) => h.mode === 'meteor' && h.pending > 0))
+  assert.deepEqual(await compare(), ['meteor'])
+
+  // A different invitation must still federate, including to isolated Meteor.
+  const archive = {
+    schema: 'superchat/v1',
+    title: 'Independent workspace',
+    participants: [{ id: 'sam', name: 'Sam' }],
+    actions: [{ actorId: 'sam', command: { type: 'send', text: 'Still connected?' } }],
+  }
+  const other = await request(urls[2], '/matrix/api/import', { archive })
+  const otherRoom = { space: other.space, roomId: other.rooms[0].id }
+  assert.equal((await request(urls[0], path, otherRoom)).mode, 'connected')
+  assert.deepEqual(await compare(otherRoom), [])
+  await request(urls[0], path, { ...address, roomId: otherRoom.roomId, mode: 'connected' }, {}, 404)
+  assert.equal((await network()).mode, 'meteor')
+
+  await restore()
+  const healed = await Promise.all(clients.map((user) => user.until(edit, reply, old, pickup)))
+  for (const rows of healed) {
+    assert.deepEqual(rows, healed[0])
+    assert.equal(review(rows, yes.id), 'needs_review')
+    assert.equal(review(rows, pickup), 'needs_review')
+    assert.equal(review(rows, reply), 'current')
+  }
+  await sam.send(RECONFIRM, stale, 409)
+  const fresh = await sam.send(RECONFIRM, reconfirmationFor(healed[2], [yes.id, pickup]))
+  for (const user of clients) {
+    const rows = await user.until(fresh)
+    for (const answer of [yes.id, pickup]) assert.equal(review(rows, answer), 'reconfirmed')
+  }
+  t.diagnostic(
+    'Meteor accepted local replies while Hono and Fastify exchanged an edit. After reconnect, only replies to the old wording required a fresh review. A second workspace remained connected.',
+  )
+
+  await network('offline')
+  const writes = await Promise.all(clients.map((user, i) => user.send(message, text(engines[i]))))
+  for (const [i, user] of clients.entries()) {
+    const rows = await user.until(writes[i])
+    assert.deepEqual(
+      rows.filter((r) => writes.includes(r.id)).map((r) => r.id),
+      [writes[i]],
+    )
+  }
+  assert.deepEqual(new Set(await compare()), new Set(['fastify', 'meteor']))
+  await restore()
+  await Promise.all(clients.map((user) => user.until(...writes)))
+
+  await network('slow')
+  const start = performance.now()
+  const delayed = await jordan.send(message, text('Deliver after three seconds.'))
+  await Promise.all(
+    [alex, sam].map(async (user) => {
+      await user.until(delayed)
+      assert.ok(performance.now() - start >= 2900)
+    }),
+  )
+  await restore()
+  t.diagnostic(
+    'Three fully isolated hosts accepted local writes, converged without resending, and delivered delayed messages to both peers.',
+  )
+}
+
+test('native Hono, Fastify and Meteor recover after a process outage and live network partitions', async (t) => {
   checkHarness()
   const samples = resolve(SUPERCHAT_SAMPLES ?? '../ui/examples/superchat-lab/samples.mjs')
   accessSync(samples)
@@ -295,12 +448,7 @@ test('native Hono, Fastify and Meteor recover a shared room after Meteor stops',
       fetch(urls[2] + '/_matrix/client/versions', { signal: AbortSignal.timeout(2000) }),
     )
     const body = 'Want to reschedule coffee for tomorrow morning?'
-    const edit = await alex.send('m.room.message', {
-      body: '* ' + body,
-      msgtype: 'm.text',
-      'm.new_content': { body, msgtype: 'm.text', [CONTEXT]: [] },
-      'm.relates_to': { rel_type: 'm.replace', event_id: root.id },
-    })
+    const edit = await editQuestion(alex, root, body)
     const changed = await jordan.until(edit)
     assert.equal(changed.find((r) => r.id === root.id).text, body)
     assert.equal(changed.find((r) => r.id === answer.id).metadata.review, 'needs_review')
@@ -324,6 +472,10 @@ test('native Hono, Fastify and Meteor recover a shared room after Meteor stops',
     t.diagnostic(
       'Reconnected Meteor caught up automatically. All three databases have identical event IDs, senders, timestamps, membership and confirmations.',
     )
+    await partition(t, urls, { space, id, root, samId: mxid('sam'), clients: [jordan, alex, sam] })
+    const [hono, fastify, meteorEvents] = await durableEvents({ sqlite, space, id, names })
+    assert.deepEqual(hono, fastify)
+    assert.deepEqual(hono, meteorEvents)
   } finally {
     await Promise.all([apps?.stop(), meteor?.stop()])
     work.remove()

@@ -18,6 +18,20 @@ This release displays **Native Matrix · TypeScript** in Chat tools. The previou
 4. Use **Compare all** to check whether each homeserver has received the same events. If a remote edit is still in transit, compare again after a few seconds. Open **Inspector** to see the selected role's Matrix ID and revision references.
 5. Choose fresh samples to start over. Export and import a chat to replay it in a new workspace with new event IDs and timestamps. Keep the original invitation to continue in the same room.
 
+## Simulate a network partition
+
+Start with **Coffee after standup** in [Fastify](https://superchat-fastify.os.mieweb.org/matrix/?as=alex). Choose **Tools → Copy invitation** twice, selecting Sam on Meteor and Jordan on Hono. Open the invitations in separate tabs. All three tabs must use the same workspace. Anyone with its invitation can change the simulation for **all scenarios in that workspace**. Other workspaces continue normally.
+
+1. As Alex on Fastify, edit the question to “Want to grab coffee at ten tomorrow?” Check that Sam and Jordan see the change.
+2. Open **Tools → Network simulation** and select **Meteor** in the diagram. Hono and Fastify can still communicate. Sam can still write locally on Meteor.
+3. Have Alex change the question to “Can you cover my entire shift tomorrow?” Have Jordan reply to the new wording. In Sam’s tab, reconfirm the old answer and send “I can pick you up at ten.”
+4. Inspect the queued deliveries in **Network simulation**. Run **Compare all** from Fastify. Meteor should differ. Compare is a snapshot, so repeat it after each change.
+5. Select **Restore network** from any tab. Wait for zero queued deliveries, then compare again. All three histories should match. Both of Sam’s replies should need review. Jordan’s new answer should stay current. As Sam, use **Reconfirm all (2)** and check the other two tabs.
+
+Select any single server to isolate it, **Disconnect all** for three independent conversations, or **Simulate latency** to add three seconds per incoming Matrix transaction. Each selection replaces the previous mode. Links reopen automatically after ten minutes, even if the browser closes. A queued delivery counts one event for one destination. Sending to two disconnected peers adds two deliveries.
+
+The browser stays connected to the selected app. If the role writes through a different app across a broken link, the conversation becomes read-only and offers a link back to the role’s home server. The [simulation protocol](native/README.md#network-simulation) keeps diagnostic reads available during the exercise.
+
 ## How the demo shares rooms
 
 All three applications run [the packed TypeScript homeserver](native/README.md) with their own keys, application sessions, history and delivery queues. The host provisions fixed room membership. Each participant writes through their owning application. For example, Sam keeps a Meteor Matrix ID even when reading through Hono. A signed Matrix transaction carries the new event from Meteor directly to Fastify and Hono. Each server independently verifies and persists it. All three peer endpoints stay on the guest's loopback network. The gateway exposes a limited set of demo operations.
@@ -61,6 +75,8 @@ bash test/interop/synapse.sh
 node examples/public-lab/parity-verify.mjs https://superchat-{hono,fastify,meteor}.os.mieweb.org
 node examples/public-lab/public-verify.mjs https://superchat-lab.os.mieweb.org /tmp/lab-check
 node examples/public-lab/ui-parity.mjs /tmp/shared-check
+# Native only. Creates one temporary workspace and restores links on exit.
+node examples/public-lab/network-verify.mjs /tmp/network-check
 ```
 
 ## Build and operate the preview
