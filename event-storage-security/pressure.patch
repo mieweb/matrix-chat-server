@@ -1,0 +1,74 @@
+--- a/test/native-three.mjs
++++ b/test/native-three.mjs
+@@ -449,6 +449,60 @@
+   )
+ }
+ 
++// Use only the disposable databases and loopback endpoints verified by checkHarness().
++async function membershipPressure(t, fastify) {
++  const archive = {
++    schema: 'superchat/v1',
++    title: 'Workspace',
++    participants: [{ id: 'sam', name: 'Sam' }],
++    actions: [{ actorId: 'sam', command: { type: 'send', text: 'One' } }],
++  }
++  async function post(action, body, ms = 90000) {
++    try {
++      const res = await fetch(fastify + '/matrix/api/' + action, {
++        method: 'POST',
++        redirect: 'error',
++        signal: AbortSignal.timeout(ms),
++        headers: { 'content-type': 'application/json' },
++        body: JSON.stringify(body),
++      })
++      if (res.ok && action === 'import') return { status: res.status, workspace: await res.json() }
++      await res.body.cancel()
++      return { status: res.status }
++    } catch {
++      return { status: 0 }
++    }
++  }
++  let failures = 0
++  for (const n of [1, 1, 2, 2, 4, 4, 6, 6, 8, 8]) {
++    const jobs = []
++    for (let i = 0; i < n; i++) {
++      const { status, workspace } = await post('import', { archive })
++      assert.equal(status, 200, 'Fixture import failed')
++      jobs.push({ space: workspace.space, roomId: workspace.rooms[0].id, membership: 'create' })
++    }
++    const setup = n <= 2 ? post('import', { archive }) : post('open', {})
++    if (n > 2) await delay(300)
++    const results = await Promise.all(
++      jobs.map(async (job) => {
++        const { status } = await post('network', job, 15000)
++        const retry = status === 200 ? undefined : (await post('network', job, 15000)).status
++        return { status, retry }
++      }),
++    )
++    const { status } = await setup
++    const failed = results.filter((r) => r.status !== 200)
++    failures += failed.length
++    const unavailable = failed.filter((r) => r.status === 503).length
++    const recovered = failed.filter((r) => r.retry === 200).length
++    t.diagnostic(
++      `${n} creates, ${failed.length} failed, ${unavailable} HTTP 503, ${recovered} recovered on retry, setup status ${status}`,
++    )
++    assert.equal(status, 200, 'Concurrent workspace setup failed')
++  }
++  assert.equal(failures, 0, 'Membership creation should succeed on the first attempt')
++}
++
+ test('native Hono, Fastify and Meteor recover after a process outage and live network partitions', async (t) => {
+   checkHarness()
+   const samples = resolve(SUPERCHAT_SAMPLES ?? '../ui/examples/superchat-lab/samples.mjs')
+@@ -487,6 +541,10 @@
+     t.diagnostic(
+       'Packed npm started native Hono, Fastify and Meteor with independent keys and no service token.',
+     )
++    if (process.env.MATRIX_LAB_PRESSURE === '1') {
++      await membershipPressure(t, urls[1])
++      return
++    }
+     // Exercise the same live sync, session isolation, import/export and
+     // comparison assertions used to validate a published release.
+     t.diagnostic(run(process.execPath, [lab + '/parity-verify.mjs', ...urls], work.path))
