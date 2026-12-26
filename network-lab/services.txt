@@ -1,0 +1,27 @@
+Sat Dec 26 08:13:04 UTC 2026
+fc58405a3d0d919b91f926d2847dbb660cd6201e
+First preview before the workspace setup fix
+matrix-lab.tar.gz: OK
+Failed during cross-host workspace identity at line 38 Recent HTTP statuses fastify 202, fastify 202, fastify 202, fastify 202, fastify 202, fastify 503
+Failed during cross-host workspace identity at line 38 Recent HTTP statuses hono 202, hono 202, hono 202, hono 202, hono 202, hono 503
+Current preview after the workspace setup fix
+Result=success
+ExecMainStatus=0
+ActiveState=active
+SubState=exited
+matrix-lab.tar.gz: OK
+/etc/superchat-native/peers.json: OK
+matrix opened three workspaces with consistent room IDs and identities.
+All three hosts revoked their own lab sessions. Reopening the same invitation creates fresh sessions.
+Fastify edit and Meteor reconfirmation matched via live sync and history on all three hosts.
+Three host comparisons and one Fastify → Meteor → Hono archive round trip passed.
+Verified native Matrix release fc58405a3d0d919b91f926d2847dbb660cd6201e
+superchat-gateway active enabled
+superchat-matrix active enabled
+superchat-matrix-meteor active enabled
+superchat-synapse@hono inactive disabled
+superchat-synapse@fastify inactive disabled
+superchat-synapse@meteor inactive disabled
+hono verified both native peer keys over HTTPS
+fastify verified both native peer keys over HTTPS
+meteor verified both native peer keys over HTTPS

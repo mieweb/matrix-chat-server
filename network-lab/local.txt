@@ -1,0 +1,177 @@
+Local verification of fc58405a3d0d919b91f926d2847dbb660cd6201e on Node v24.18.0
+
+Document database suite and packed Fastify tests
+✔ accepts trusted origins and scopes synthetic identities to the local namespace (0.615042ms)
+✔ registers without a login and verifies a duplicate via authenticated whoami (18.500625ms)
+✔ fails closed on mismatched registration, unverified duplicate, or unrelated error (11.199ms)
+✔ encodes each segment, preserves the caller, and keeps the token out of URLs (2.270667ms)
+✔ rejects traversal and caller-supplied credentials before contacting the server (0.338916ms)
+✔ does not follow redirects even to the same origin (1.112917ms)
+✔ does not propagate upstream response text or reflected credentials in errors (4.811334ms)
+✔ five archives round-trip through Fastify/ChimeraDB and Hono/SQLite independently (1151.998333ms)
+✔ queue survives a restart and retries the same transaction before any later ID (1.353042ms)
+✔ competing workers enqueue each ID once and preserve concurrent appends during send (1.474208ms)
+✔ an expired lease can retry but a stale acknowledgement cannot remove a new head (0.2045ms)
+✔ a client retry cannot change destinations, including concurrent attempts (0.150417ms)
+✔ a stalled destination keeps its place while another peer drains independently (0.174125ms)
+✔ bound wire bytes, work per flush and total pilot deduplication history (110.167125ms)
+✔ pending counts one delivery across the handoff from the room to the outbox (16.615459ms)
+✔ after a split, room installation order cannot reorder the same destination queue (8.783625ms)
+✔ only the host can approve a complete, immutable invitation chain with active local members (8.14175ms)
+✔ signed but unauthorized history, wrong auth, missing predecessors and changed retries cannot enter sync (10.821166ms)
+✔ concurrent local and remote commits survive a retry and do not trust a remote clock (6.713708ms)
+✔ a concurrent redaction of the question cannot promote a confirmation or block later delivery (8.0835ms)
+✔ a concurrent redaction of the edit cannot promote a confirmation or block later delivery (7.373084ms)
+✔ a concurrent redaction of the reply cannot promote a confirmation or block later delivery (8.285625ms)
+✔ reordered and repeated federation transactions converge without confirming an unseen edit (10.688542ms)
+✔ server key documents publish a raw public key, bound to the provisioned identity and expiry (1.294166ms)
+✔ rejects invalid signing identities and non-canonical key encodings (0.203541ms)
+✔ verification binds the exact request target and local destination, even for legacy headers (1.368417ms)
+✔ PUT signs parsed content in Unicode code point order, including nested unsigned fields (0.588667ms)
+✔ malformed or unauthorized signatures give the same error without reflecting credentials (0.229375ms)
+✔ native federation is opt-in and rejects unusable peers and unexpected signing identities (37.565417ms)
+✔ only the authenticated peer sees fields explicitly shared by the host (3.607042ms)
+✔ no room event, forged sender, wildcard, unauthorized device type or altered content is accepted (2.79775ms)
+✔ one device cannot acknowledge another device’s unseen batch, even with a valid sync cursor (2.158208ms)
+✔ retiring a recipient cannot stall retries or disclose device or account status (0.828916ms)
+✔ reject unsignable content before queuing and keep a withdrawn type off the wire (0.578583ms)
+✔ enabling native endpoints leaves existing room IDs, local history and m.federate unchanged (2.093584ms)
+✔ Hono keeps host routes and SQLite preserves device, room, history and transaction IDs (18.554541ms)
+✔ exchange rejects fake actors, outsiders see no history, and disabling an account cuts off access (4.005542ms)
+✔ refuse invalid server names, local IDs and accidental federation (0.887291ms)
+✔ host errors keep account and driver details private (8.636416ms)
+✔ disabling, revoking and retiring a local account across workers (0.982083ms)
+✔ one-use host login tickets bind stable identities and logout affects only one device (1.021375ms)
+✔ expired credentials fail without storing the bearer token in plaintext (0.365625ms)
+✔ a stale activity check cannot mint a device across a revocation (0.237292ms)
+▶ a lab peer needs the approved certificate to bootstrap or select a role
+  ✔ a native outage never selects the private bridge (7.526958ms)
+✔ a lab peer needs the approved certificate to bootstrap or select a role (167.491625ms)
+✔ restart retries a still-leased send without a further client write (0.499042ms)
+✔ restart spaces out recovery reads and closing cancels remaining batches (0.192333ms)
+✔ a simulation expires without a browser, restoring only the affected workspace (0.376ms)
+✔ private notices are per author and concurrent workers deliver one subscribed push (15.850125ms)
+✔ delivery retry after a lost acknowledgement retains the same idempotency key (1.87825ms)
+✔ bulk confirmation binds the authenticated author to the reviewed revisions across reload (2.787584ms)
+✔ permanent retirement cancels a pending push even with a permissive identity callback (1.162208ms)
+✔ the tarball mounts on an existing Fastify host without a second listener or network dependency (2817.896709ms)
+✔ room v11 message matches an independent Synapse content hash, signature and reference hash (1.107417ms)
+✔ v11 redaction derives the same IDs as Synapse across state, redaction and reconfirmation events (2.077709ms)
+✔ a transaction signature alone cannot substitute for the event sender or authorize changed text (1.297625ms)
+✔ invite countersignatures keep the event ID stable and peer-supplied unsigned data stays out of client events (1.056ms)
+✔ reject unsupported versions, embedded event IDs, malformed links and oversized or noncanonical events (0.588208ms)
+✔ root-linked panel replies and a batch of five retain their review status without credentials (18.505042ms)
+✔ reject lost evidence, off-thread replies, edited intermediate premises and unauthorized senders (4.453666ms)
+✔ all five v1 samples and public fixtures including Riley’s late join (40.776375ms)
+✔ peer writes reach the original workspace and all three hosts compare the same archive (88.893167ms)
+✔ sessions are scoped to one host and workspace, and public callers cannot read internal storage (28.285292ms)
+✔ reusing a capacity slot expires the old capability, its peer copy and its device session (35.005125ms)
+✔ a restore never enrolls a missing or replacement signer and rejects replay (3.805209ms)
+✔ SQLite restores the host signer, room history and pending delivery from a WAL snapshot (23.26975ms)
+✔ MongoDB restores the host signer, room history and pending delivery from a collection copy (179.855333ms)
+✔ MIE ChimeraDB restores the host signer, room history and pending delivery from a collection copy (399.624875ms)
+✔ replay remaps one-based action IDs and reconstructs a portable archive from room history (17.859292ms)
+✔ reject invalid edits or confirmations before exchanging any account session (1.813792ms)
+✔ preflight expanded review references before login and keep a fitting batch atomic (10.521ms)
+✔ replay all five external v1 fixtures (24.487375ms)
+✔ changed premise: three prior answers need review, a reply composed against the edit does not (1.27575ms)
+✔ an offline draft retains the version actually seen, even after a read receipt (0.092542ms)
+✔ one author reviews five replies in one event, with a single private delivery per edit (0.775375ms)
+✔ ordinary replies stay readable with unknown context until an explicit author confirmation (0.132459ms)
+✔ a later thread or redaction cannot turn an unlinked answer into a new premise (0.212083ms)
+✔ a missing, malformed, cross-room or unavailable revision cannot establish agreement (0.140584ms)
+✔ thread boundaries and nested replies use the original relationship, never a replacement or fallback (0.13525ms)
+✔ redacting an edit reverts the text, redacting the original hides all versions (0.159875ms)
+✔ ignore invalid replacements and use the largest event ID for equal edit timestamps (0.087458ms)
+✔ editing a reply invalidates its own review only, even if the old batch is replayed (0.129542ms)
+✔ private state, local invites and both join paths grant shared history only after joining (12.76125ms)
+✔ membership and power checks guard new messages, history, state and retries after removal (1.659166ms)
+✔ a transaction retries once per user, device, room and endpoint, even after restart (1.581791ms)
+✔ history cursors cross page boundaries without overlap, including a concurrent append (1.092459ms)
+✔ edits require the original author and the same room, and redaction scrubs all reads (2.24575ms)
+✔ unsupported room options, encryption and remote identities cannot weaken private rooms (0.754167ms)
+✔ matrix-js-sdk exchanges text and resumes each device over HTTPS (132.328666ms)
+ℹ 200 GET /.well-known/matrix/client
+✔ matrix-js-sdk startClient follows an invite, a conversation and a reconnect (886.677333ms)
+ℹ 200 GET /.well-known/matrix/client
+✔ SQLite serializes conditional writes across connections and survives reopen (6.666ms)
+✔ ChimeraDB clock abort retries the same guard and recognizes a row conflict (1.792375ms)
+✔ a sustained ChimeraDB clock conflict retries the same conditional insert (44.61725ms)
+✔ document failures omit SQL, bound clock retries and never retry an uncertain write (464.560292ms)
+✔ MongoDB persists one winner per version across clients (198.249333ms)
+✔ MIE ChimeraDB persists one winner per version across clients (93.299625ms)
+✔ SQLite / Fastify preserves invites, cursors and Unicode across reopen (60.293709ms)
+✔ ChimeraDB / Fastify resumes the same authenticated conversation after restart (358.184875ms)
+✔ MongoDB / Fastify resumes the same authenticated conversation after restart (120.359333ms)
+✔ sync rechecks device revocation and host policy before exposing new activity (406.500625ms)
+✔ a restored room reloads missed edits and private notices without another write (3.657875ms)
+✔ SDK startup reads only authenticated capabilities and the empty push ruleset (1.501542ms)
+✔ saved SDK filters belong to one account and survive a host restart (2.44075ms)
+✔ inline and saved limits retain state and a working pagination boundary (2.18975ms)
+✔ unsupported or malformed filters cannot silently return the full timeline (2.723542ms)
+✔ provisions concurrent visitors in FIFO order with just one spare (2.15175ms)
+✔ imports never consume or replenish the prepared sample (0.340292ms)
+✔ discards a prepared sample with less than 23 hours left (0.217334ms)
+✔ a failed warm-up waits for demand, retries once and then refills (0.228875ms)
+✔ without preparation only requested work runs, even after an error (0.322917ms)
+✔ slow requests return a single bounded job and reject expired, mixed and cross-action polls (9.964541ms)
+✔ ready workspaces and errors keep their status, and a failed job leaks no details (0.482125ms)
+ℹ tests 112
+ℹ suites 0
+ℹ pass 112
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9294.287667
+✔ packed Fastify peers resume a signed device transaction after both ChimeraDB clients restart (426.571708ms)
+✔ native Fastify rooms carry edits, one-tap and bulk review across a restart and partition (2595.727375ms)
+ℹ 2026-12-26T08:05:18.855Z Alice · Want to grab coffee after the standup?
+ℹ 2026-12-26T08:05:18.897Z Sam · Absolutely, I’m in!
+ℹ 2026-12-26T08:05:19.763Z Jordan · I can join you.
+ℹ 2026-12-26T08:05:19.867Z Alice edited · Want to help me fake a medical emergency so I can leave early?
+ℹ 2026-12-26T08:05:19.999Z Riley · That is not okay.
+ℹ Both servers · 7 earlier replies need review, Riley’s post-edit reply is current.
+ℹ Private notices · Sam and Jordan each received one. Only Sam subscribed to push.
+ℹ 2026-12-26T08:05:20.064Z Sam reconfirmed · Absolutely, I’m in!
+ℹ 2026-12-26T08:05:20.119Z Sam reconfirmed five more with one event.
+ℹ After the partition · the old confirmation no longer applied. Sam reconfirmed all six replies.
+ℹ Concurrent redaction · both SuperChat views hide the premise and its edit. The next message arrived.
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3127.005375
+
+Packed Hono, Fastify and Meteor with SQLite, ChimeraDB and MongoDB
+
+> @mieweb/matrix-chat-server@0.1.0-alpha.0 build
+> tsc -p tsconfig.json
+
+✔ native Hono, Fastify and Meteor recover after a process outage and live network partitions (49305.519416ms)
+ℹ Packed npm started native Hono, Fastify and Meteor with independent keys and no service token.
+ℹ matrix opened three workspaces with consistent room IDs and identities.
+All three hosts revoked their own lab sessions. Reopening the same invitation creates fresh sessions.
+Fastify edit and Meteor reconfirmation matched via live sync and history on all three hosts.
+Three host comparisons and one Fastify → Meteor → Hono archive round trip passed.
+ℹ All seven native sample histories matched across SQLite, MIE ChimeraDB and MongoDB.
+ℹ With Meteor stopped, Fastify edited and Hono reconfirmed. MongoDB held neither new event.
+ℹ Reconnected Meteor caught up automatically. All three databases have identical event IDs, senders, timestamps, membership and confirmations.
+ℹ Meteor accepted local replies while Hono and Fastify exchanged an edit. After reconnect, only replies to the old wording required a fresh review. A second workspace remained connected.
+ℹ Three fully isolated hosts accepted local writes, converged without resending, and delivered delayed messages to both peers.
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 49377.371709
+
+Browser test with local independent in-memory stores
+Meteor accepted a local reconfirmation and reply while Fastify and Hono exchanged an edit and reply.
+All three histories matched. Both stale replies needed review, the post-edit reply stayed current and one new confirmation reached every host.
+All three queues drained. No browser or HTTP errors.
