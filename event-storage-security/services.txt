@@ -1,0 +1,24 @@
+Sat Dec 26 11:27:31 UTC 2026
+8ff617a8c96815363a2071c67845d52787bcc59c
+Strict restore mode enabled
+/etc/superchat-native/peers.json: OK
+Result=success
+ExecMainStatus=0
+ActiveState=active
+SubState=exited
+matrix-lab.tar.gz: OK
+/etc/superchat-native/peers.json: OK
+matrix opened three workspaces with consistent room IDs and identities.
+All three hosts revoked their own lab sessions. Reopening the same invitation creates fresh sessions.
+Fastify edit and Meteor reconfirmation matched via live sync and history on all three hosts.
+Three host comparisons and one Fastify → Meteor → Hono archive round trip passed.
+Verified native Matrix release 8ff617a8c96815363a2071c67845d52787bcc59c
+superchat-gateway active enabled
+superchat-matrix active enabled
+superchat-matrix-meteor active enabled
+superchat-synapse@hono inactive disabled
+superchat-synapse@fastify inactive disabled
+superchat-synapse@meteor inactive disabled
+hono verified both native peer keys over HTTPS
+fastify verified both native peer keys over HTTPS
+meteor verified both native peer keys over HTTPS
