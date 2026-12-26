@@ -15,6 +15,21 @@ interface Queue {
   seen: string[]
 }
 
+// Device transaction IDs have length 32. Reserve length 31 for PDUs.
+export const roomTransactionId = (destination: string, eventId: string) =>
+  createHash('sha256')
+    .update(JSON.stringify([destination, eventId]))
+    .digest('base64url')
+    .slice(0, 31)
+
+const queueKey = (origin: string) => origin + '/federation/outbox'
+
+export async function queuedIds(storage: Storage, origin: string) {
+  const row = await storage.read(queueKey(origin))
+  const queue: Queue = row ? JSON.parse(row.data) : { pending: [], seen: [] }
+  return new Set(queue.pending.map((item) => item.id))
+}
+
 // Per destination, Matrix requires a 200 for the head transaction before
 // starting the next ID. The host calls flush and schedules retries. A worker
 // crash can repeat a send, so receivers must deduplicate the stable ID.
@@ -26,7 +41,7 @@ export function outbox(
 ) {
   // A device retry is scoped to the origin, even if its payload names a
   // different destination. Keep deduplication and queue insertion atomic.
-  const key = origin + '/federation/outbox'
+  const key = queueKey(origin)
   const forPeer = (txn: Transaction) => txn.destination === destination
 
   async function update<T>(edit: (queue: Queue) => T | undefined) {
@@ -92,14 +107,8 @@ export function outbox(
 
   return {
     enqueue: (id: string, edu: Record<string, unknown>) => append(id, [], [edu]),
-    enqueueRoom: (eventId: string, pdu: Pdu) => {
-      // Device transaction IDs have length 32. Reserve length 31 for PDUs.
-      const id = createHash('sha256')
-        .update(JSON.stringify([destination, eventId]))
-        .digest('base64url')
-        .slice(0, 31)
-      return append(id, [pdu], [])
-    },
+    enqueueRoom: (eventId: string, pdu: Pdu) =>
+      append(roomTransactionId(destination, eventId), [pdu], []),
     flush,
   }
 }
