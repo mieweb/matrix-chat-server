@@ -1,10 +1,10 @@
 // Preserve an index of live workspaces so a process restart also resumes
 // a committed send whose client never received the HTTP acknowledgement.
-export function delivery(storage, runtime, destinations) {
+export function delivery(storage, runtime, destinations, paused = () => false) {
   const key = 'native/active'
   const workers = new Map()
   let closed = false
-  let recovery
+  const recovery = new Set()
   async function register(scope, expires) {
     for (let attempt = 0; attempt < 16; attempt++) {
       const row = await storage.read(key)
@@ -28,6 +28,12 @@ export function delivery(storage, runtime, destinations) {
       workers.set(id, task)
       async function drain(retry = 0) {
         if (closed || Date.now() >= expires) return workers.delete(id)
+        // Leave transactions in the durable queue until this workspace's
+        // link recovers. Checking the switch does not touch the database.
+        if (paused(scope, destination)) {
+          task.timer = setTimeout(drain, 500).unref()
+          return
+        }
         task.again = false
         try {
           const chat = runtime(scope, expires)
@@ -45,20 +51,33 @@ export function delivery(storage, runtime, destinations) {
   }
   async function resume() {
     const row = await storage.read(key)
-    const active = JSON.parse(row?.data ?? '[]')
-    function sweep() {
-      for (const { scope, expires } of active) {
+    const active = JSON.parse(row?.data ?? '[]').filter((item) => item.expires > Date.now())
+    if (!active.length) return
+    // Recovery reads both queues for each workspace. Space out the reads so
+    // thousands of idle rooms cannot monopolize the pool during startup.
+    function later(index, ms) {
+      const timer = setTimeout(() => {
+        recovery.delete(timer)
+        sweep(index)
+      }, ms).unref()
+      recovery.add(timer)
+    }
+    function sweep(index) {
+      const batch = active.slice(index, index + 2)
+      for (const { scope, expires } of batch) {
         if (expires > Date.now()) schedule(scope, expires)
       }
+      if (index + batch.length < active.length) later(index + batch.length, 250)
     }
-    sweep()
-    // On immediate restart a dead sender can still own the 30-second FIFO
-    // lease. A zero count is indistinguishable from an empty queue.
-    if (active.length) recovery = setTimeout(sweep, 31000).unref()
+    sweep(0)
+    // A dead sender can still own a 30-second lease at startup. A zero count
+    // is indistinguishable from an empty queue until that lease expires.
+    later(0, 31000)
   }
   function close() {
     closed = true
-    clearTimeout(recovery)
+    for (const timer of recovery) clearTimeout(timer)
+    recovery.clear()
     for (const task of workers.values()) clearTimeout(task.timer)
     workers.clear()
   }

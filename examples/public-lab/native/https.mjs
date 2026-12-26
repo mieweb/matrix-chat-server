@@ -5,6 +5,7 @@ import { createServer, request } from 'node:https'
 import { X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 
+export const networkPath = '/_lab/network'
 export const setupPath = '/_lab/initial-state'
 export const clientPath = '/_matrix/client/v3/'
 const tooLarge = () => Object.assign(new Error('Request limit exceeded'), { status: 413 })
@@ -53,16 +54,20 @@ export function call(config, target, path, { method, headers, body, signal }) {
 }
 
 export async function listen(config, handlers) {
-  const partners = Object.values(config.peers).filter((p) => p.serverName !== config.serverName)
-  const allowed = new Set(partners.map((p) => new X509Certificate(p.ca).fingerprint256))
+  const partners = Object.entries(config.peers).filter(
+    ([, p]) => p.serverName !== config.serverName,
+  )
+  const allowed = new Map(
+    partners.map(([name, p]) => [new X509Certificate(p.ca).fingerprint256, name]),
+  )
   // Matrix peers authenticate their own transactions with X-Matrix. Only
-  // the two lab-specific operations below also require a client certificate.
+  // the lab-specific operations below also require a client certificate.
   const server = createServer(
     {
       ...config.https,
       requestCert: true,
       rejectUnauthorized: false,
-      ca: partners.map((p) => p.ca),
+      ca: partners.map(([, p]) => p.ca),
       requestTimeout: 30000,
     },
     async (req, res) => {
@@ -73,13 +78,15 @@ export async function listen(config, handlers) {
       }
       try {
         const signed = url.startsWith('/_matrix/federation/') || url.startsWith('/_matrix/key/')
-        if (
-          !signed &&
-          !(req.socket.authorized && allowed.has(req.socket.getPeerCertificate().fingerprint256))
-        )
-          return reply(403, '{}')
+        const source =
+          req.socket.authorized && allowed.get(req.socket.getPeerCertificate().fingerprint256)
+        if (!signed && !source) return reply(403, '{}')
         if (!['GET', 'PUT'].includes(method)) return reply(405, '{}')
         const raw = method === 'PUT' ? await bytes(req, signed ? 65536 : 256 * 1024) : undefined
+        if (url === networkPath && method === 'PUT') {
+          const answer = await handlers.network(JSON.parse(raw.toString('utf8')))
+          return reply(200, JSON.stringify(answer))
+        }
         if (url === setupPath && method === 'PUT') {
           const answer = await handlers.setup(JSON.parse(raw.toString('utf8')))
           return reply(200, JSON.stringify(answer))
@@ -87,7 +94,9 @@ export async function listen(config, handlers) {
         if (!signed && !url.startsWith(clientPath)) return reply(404, '{}')
         const message = new Request('https://local' + url, { method, headers, body: raw })
         if (message.url !== 'https://local' + url) return reply(400, '{}')
-        const result = signed ? await handlers.matrix(message) : await handlers.client(message)
+        const result = signed
+          ? await handlers.matrix(message)
+          : await handlers.client(message, source)
         reply(result.status, Buffer.from(await result.arrayBuffer()))
       } catch (error) {
         reply([400, 403, 404, 409, 413, 429].includes(error.status) ? error.status : 503, '{}')

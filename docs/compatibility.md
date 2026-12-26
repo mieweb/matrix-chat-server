@@ -1,6 +1,6 @@
 # Compatibility and baseline
 
-The embedded `createMatrixServer` API targets the [Matrix v1.20 client API](https://spec.matrix.org/v1.20/client-server-api/) and uses [room version 12](https://spec.matrix.org/v1.20/rooms/v12/) fields for local tests. An empty version list deliberately claims no complete spec version. The table below covers that embedded API. The [federated lab](#federated-lab) runs separate Synapse homeservers.
+The embedded `createMatrixServer` API targets the [Matrix v1.20 client API](https://spec.matrix.org/v1.20/client-server-api/) and uses [room version 12](https://spec.matrix.org/v1.20/rooms/v12/) fields for local tests. An empty version list deliberately claims no complete spec version. The table below covers that embedded API. The [federated lab](#federated-lab) uses the embedded API for shared rooms.
 
 | Endpoint                                                       | Pilot status                                                                                | Test                                                  |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -52,9 +52,9 @@ The [native pilot](native-federation.md) stores signing identity bindings, deliv
 
 ## Federated lab
 
-The [public lab](../examples/public-lab/README.md) defaults to three Synapse homeservers on one guest. Each uses a distinct server name, signing key and SQLite database for private version 11 rooms. Hono's SQLite, Fastify's MIE ChimeraDB and Meteor's MongoDB cache the workspace directory. The package's `/application-service` entry point registers and acts as synthetic users through the homeservers' client APIs. Synapse signs and exchanges events and resolves room state.
+The [public lab deployment](../examples/public-lab/README.md) runs three native TypeScript homeservers on one guest. Each uses a distinct server name and signing key. Hono, Fastify and Meteor store signed room events and retry queues in SQLite, MIE ChimeraDB and MongoDB respectively.
 
-The [three-peer exercise](../examples/public-lab/synapse/README.md#reproduce-the-offline-test) checks that a returning peer receives edits and reconfirmations with the same event IDs, timestamps and review status. It covers Synapse peers in a closed federation. Other homeserver implementations, open internet federation and general client access to the public demo are outside this test. SuperChat revision context and reconfirmation are application extensions. A standard client can send a reply without recording which revision it saw.
+The [packed three-host exercise](../test/native-three.mjs) checks that a returning peer receives edits and reconfirmations with the same event IDs, timestamps and review status. It covers a closed federation with a fixed roster. The [separate reference test](../test/interop/fixture/README.md) runs Synapse only in Docker. Open internet federation and general client access to the public demo remain outside this test. SuperChat revision context and reconfirmation are application extensions. A standard client can send a reply without recording which revision it saw.
 
 Matrix workspace links expire after 24 hours. Expiration does not delete stored data. The [optional bridge](../examples/public-lab/README.md#test-the-private-bridge) reopens legacy invitations until their slots are reused. Its comparison checks portable archive replay, while Matrix mode compares the same room's events across homeservers.
 

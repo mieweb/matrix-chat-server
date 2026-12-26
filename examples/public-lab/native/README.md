@@ -9,6 +9,16 @@ Each application instantiates the same packed TypeScript homeserver. Hono owns S
 3. Each app serves its own timeline and sync cursor. Compare reads each app's independently stored history. A disconnected destination retries separately, including after a sender restart. A transaction with a missing predecessor waits for the prerequisite and a retry. There is no general backfill.
 4. A reconfirmation references specific event IDs and revisions. A later edit invalidates that acknowledgement. A reply lacking context stays unknown. These [SuperChat extensions](../../../docs/superchat-events.md) travel inside Matrix events.
 
+## Network simulation
+
+The [reviewer walkthrough](../README.md#simulate-a-network-partition) uses a lab-only control endpoint. Send a JSON POST to `/matrix/api/network` with a valid `space` and `roomId`. Omit `mode` to inspect all three hosts. Supply `localOnly: true` for a lightweight read of the current app’s policy. A change accepts one of `hono`, `fastify`, `meteor`, `offline`, `slow` or `connected`. The private bridge has no simulator.
+
+Each host authenticates control calls with pinned client certificates. It applies the setting in memory to the invitation’s entire workspace for up to ten minutes. A restart clears that host’s simulation settings. The response includes the mode, expiry and each app’s outbound delivery count. An unavailable host has a null count. A partial update or concurrent changes can report `mixed`. Choose **Restore network** again when all three apps respond. Pending events remain in the normal durable Matrix queues.
+
+A partition pauses signed room delivery in both directions across the selected links. Both ends also reject a cross-link write for a remote role with HTTP 409. Local reads, local writes, diagnostics and the control channel remain available. Latency adds three seconds before receiving each transaction. Restoring links releases the existing workers. No firewall changes, room copying or replacement events are involved.
+
+The [three-host test](../../../test/native-three.mjs) exercises a process outage, concurrent writes on both sides of a live partition, a separate unaffected workspace, three isolated writers, delayed delivery and durable history equality. The [browser test](../network-verify.mjs) checks the original revision references and a fresh bulk confirmation on a phone-sized viewport.
+
 ## Boundaries
 
 This is a closed three-peer lab for invented conversations. All three TLS listeners bind to loopback on the same guest. Pinned peers and the host-approved roster replace discovery and dynamic membership. A late participant sends their first reply after the edit, with membership already installed. Anyone with a link can play any of its roles. A local synthetic session expires after one hour and a workspace link after 24 hours. Expiration stops access and retries. It does not erase the database rows. Keep real conversations and credentials out of the lab.

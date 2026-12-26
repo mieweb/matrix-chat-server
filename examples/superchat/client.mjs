@@ -18,23 +18,74 @@ export const labPath = (transport) =>
 // into the private test bridge. Never retry a failed Matrix request on it.
 const newWorkspace = (transport) => (transport === 'bridge' ? { transport } : {})
 
+// A proxy may time out while three homeservers prepare a workspace. Submit
+// the original request only once. A pending capability stays in the POST body.
+async function labRequest(action, body, { prepare = false, signal } = {}) {
+  const headers = { 'content-type': 'application/json' }
+  if (prepare) {
+    headers.prefer = 'respond-async'
+    const deadline = AbortSignal.timeout(5 * 60 * 1000)
+    signal = signal ? AbortSignal.any([signal, deadline]) : deadline
+  }
+  for (;;) {
+    const response = await fetch('/matrix/api/' + action, {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+      headers,
+      body,
+      signal,
+    })
+    if (response.status !== 202) return response
+    if (!prepare) throw new Error('Unexpected pending request')
+    const { pending } = await response.json()
+    if (typeof pending !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(pending))
+      throw new Error('Could not check room preparation.')
+    body = JSON.stringify({ pending })
+    await new Promise((resolve, reject) => {
+      signal.throwIfAborted()
+      const cancel = () => {
+        clearTimeout(timer)
+        reject(signal.reason)
+      }
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', cancel)
+        resolve()
+      }, 2000)
+      signal.addEventListener('abort', cancel, { once: true })
+    })
+  }
+}
+
+export async function networkRequest(space, roomId, mode, localOnly, signal) {
+  const data = { space, roomId }
+  if (mode) data.mode = mode
+  else if (localOnly) data.localOnly = true
+  const result = await labRequest('network', JSON.stringify(data), {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+  })
+  if (!result.ok) throw new Error('Network simulation unavailable')
+  return result.json()
+}
+
 export async function openLab(requestedTransport) {
   if (!/^\/matrix\/?$/.test(location.pathname)) return (await fetch('/demo')).json()
   const link = /^#([a-f0-9]{32})\/([^/]+)$/.exec(location.hash)
   if (location.hash && !link) throw new Error('Invalid room link')
-  const response = await fetch('/matrix/api/open', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    credentials: 'omit',
-    body: JSON.stringify(link ? { space: link[1] } : newWorkspace(requestedTransport)),
-  })
+  const response = await labRequest(
+    'open',
+    JSON.stringify(link ? { space: link[1] } : newWorkspace(requestedTransport)),
+    { prepare: !link && requestedTransport === 'matrix' },
+  )
+  if (link && [404, 410].includes(response.status))
+    throw new Error('Room unavailable', { cause: 'missing-invitation' })
   if (!response.ok) throw new Error('Workspace unavailable')
   const data = await response.json()
   if (
     !/^[a-f0-9]{32}$/.test(data.space) ||
     (link && (link[1] !== data.space || !data.rooms.some((room) => room.id === link[2])))
   )
-    throw new Error('Unknown room')
+    throw new Error('Unknown room', { cause: 'missing-invitation' })
   return data
 }
 
@@ -168,11 +219,8 @@ export async function archiveRequest(action, { space, transport }, roomId, file,
     body = JSON.stringify({ archive, ...newWorkspace(transport) })
     if (new TextEncoder().encode(body).length > maxBytes) throw new Error(tooBig)
   }
-  const response = await fetch('/matrix/api/' + action, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    credentials: 'omit',
-    body,
+  const response = await labRequest(action, body, {
+    prepare: action === 'import' && transport === 'matrix',
     signal,
   })
   if (response.status === 413) throw new Error(tooBig)

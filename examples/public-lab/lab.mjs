@@ -1,7 +1,6 @@
 import { nativeRooms } from './native/rooms.mjs'
 import { loadNativeConfig } from './native/config.mjs'
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { matrixLab, isMatrixSpace } from './matrix.mjs'
 import { pathToFileURL } from 'node:url'
 import {
@@ -31,25 +30,19 @@ export async function createLab({
   secret = process.env.MATRIX_LAB_SECRET,
   ports,
   transport = 'matrix',
+  enableBridge = process.env.MATRIX_LAB_ENABLE_BRIDGE === '1',
   config,
 }) {
   if (!Object.hasOwn(engines, engine)) throw new Error('Unknown demo engine')
   storage ??= createDocumentStorage(collection)
   samples ??= (await import(pathToFileURL(process.env.MATRIX_LAB_SAMPLES))).samples
   if (transport !== 'bridge' && transport !== 'matrix') throw new Error('Unknown transport')
-  let provider
-  if (transport === 'matrix' && (config?.signer || process.env.MATRIX_NATIVE_CONFIG)) {
-    provider = await nativeRooms(config ?? loadNativeConfig(engine), engine, storage)
-  } else if (transport === 'matrix') {
-    const path = process.env.MATRIX_HOMESERVERS
-    if (!path && !config)
-      throw new Error('Provide MATRIX_NATIVE_CONFIG or select bridge explicitly')
-    const { federation } = await import('./federated-rooms.mjs')
-    provider = federation(config ?? JSON.parse(await readFile(path, 'utf8')), engine, storage)
-  }
+  const provider =
+    transport === 'matrix'
+      ? await nativeRooms(config ?? loadNativeConfig(engine), engine, storage)
+      : undefined
   const native = provider ? matrixLab({ engine, samples, provider }) : undefined
-  const bridgeAllowed =
-    provider?.implementation !== 'typescript' || process.env.MATRIX_LAB_ENABLE_BRIDGE === '1'
+  const bridgeAllowed = transport === 'bridge' || enableBridge
   const identity = fixtureIdentity(samples)
   const peers = bridge(engine, storage, secret, ports)
   const serverName = domain(engine)
@@ -129,7 +122,9 @@ export async function createLab({
     if (method === 'GET' && pathname === '/_matrix/client/versions') return empty.handle(request)
     if (method === 'POST' && pathname === '/matrix/api/internal')
       return bridgeAllowed ? peers.internal(request) : error(404, 'Unknown route')
-    const action = /^\/matrix\/api\/(open|session|export|import|compare)$/.exec(pathname)?.[1]
+    const action = /^\/matrix\/api\/(open|session|export|import|compare|network)$/.exec(
+      pathname,
+    )?.[1]
     if (method === 'POST' && action) {
       const data = await request.json().catch(() => null)
       if (!data || Array.isArray(data) || typeof data !== 'object')
@@ -141,6 +136,7 @@ export async function createLab({
         if (!native) return error(503, 'Matrix unavailable')
         return native(request, action, data)
       }
+      if (action === 'network') return error(404, 'Unknown workspace')
       if (!bridgeAllowed) return error(404, 'Bridge unavailable')
       let workspace
       if (action === 'import') {

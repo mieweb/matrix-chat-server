@@ -19,23 +19,38 @@ try {
   assert.equal(origins.length, 3)
   assert.equal(new Set(origins).size, 3)
   async function request(index, method, route, body, headers = {}, denied) {
-    const response = await fetch(origins[index] + route, {
-      method,
-      redirect: 'error',
-      signal: AbortSignal.timeout(120000),
-      headers: { origin: origins[index], 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    })
-    calls.push(engines[index] + ' ' + response.status)
-    if (denied) {
-      await response.body?.cancel()
-      assert.ok(denied.includes(response.status))
-      return
+    const asynchronous = headers.prefer === 'respond-async'
+    const signal = AbortSignal.timeout(asynchronous ? 300000 : 120000)
+    for (;;) {
+      const response = await fetch(origins[index] + route, {
+        method,
+        redirect: 'error',
+        signal,
+        headers: { origin: origins[index], 'content-type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      })
+      calls.push(engines[index] + ' ' + response.status)
+      if (denied) {
+        await response.body?.cancel()
+        assert.ok(denied.includes(response.status))
+        return
+      }
+      assert.ok(response.ok)
+      if (response.status !== 202) return response.json()
+      assert.ok(asynchronous)
+      assert.equal(response.headers.get('retry-after'), '2')
+      const { pending } = await response.json()
+      assert.ok(typeof pending === 'string' && /^[A-Za-z0-9_-]{43}$/.test(pending))
+      // Poll the original operation without submitting the sample request or archive again.
+      body = { pending }
+      await delay(2000, undefined, { signal })
     }
-    assert.ok(response.ok)
-    return response.json()
   }
-  const lab = (index, action, body) => request(index, 'POST', '/matrix/api/' + action, body)
+  function lab(index, action, body) {
+    const fresh = action === 'import' || (action === 'open' && body.space === undefined)
+    const headers = fresh && !bridge ? { prefer: 'respond-async' } : {}
+    return request(index, 'POST', '/matrix/api/' + action, body, headers)
+  }
   const names = []
   function checkHost(data, index) {
     assert.equal(data.engine, engines[index])
@@ -44,6 +59,7 @@ try {
     assert.match(data.space, /^[0-9a-f]{32}$/)
     assert.ok(data.serverName && data.rooms.length)
     if (!bridge) {
+      assert.equal(data.implementation, 'typescript')
       names[index] ??= data.serverName
       assert.equal(data.serverName, names[index])
       for (const room of data.rooms) {
@@ -119,6 +135,17 @@ try {
     return api
   }
   const observer = bridge ? 'sam' : 'jordan'
+  if (!bridge) {
+    for (const [index, actor] of [observer, 'alex', 'sam'].entries()) {
+      const device = await lab(index, 'session', { space, actor, roomId })
+      const headers = { 'X-Lab-Id': space, authorization: 'Bearer ' + device.access_token }
+      await request(index, 'POST', apiRoot + 'logout', {}, headers)
+      await request(index, 'GET', apiRoot + 'account/whoami', undefined, headers, [401])
+    }
+    console.log(
+      'All three hosts revoked their own lab sessions. Reopening the same invitation creates fresh sessions.',
+    )
+  }
   const clients = await Promise.all([client(0, observer), client(1, 'alex'), client(2, 'sam')])
   function visible(events) {
     if (events.some((e) => e.type === 'm.room.redaction' || e.unsigned?.redacted_because))
@@ -138,7 +165,7 @@ try {
     } while (Date.now() < deadline)
     throw new Error('Incomplete history')
   }
-  // Synapse can deliver concurrent events in a different order on each peer.
+  // Matrix peers can deliver concurrent events in a different order on each peer.
   // Compare the immutable parts and ignore per-reader unsigned metadata.
   const records = (events) =>
     events
@@ -240,7 +267,10 @@ try {
   for (const [index, engine] of engines.entries()) {
     const row = compare.results.find((r) => r.engine === engine)
     assert.equal(row.database, databases[index])
-    if (!bridge) assert.equal(row.serverName, names[index])
+    if (!bridge) {
+      assert.equal(row.implementation, 'typescript')
+      assert.equal(row.serverName, names[index])
+    }
     assert.equal(row.match, true)
   }
   const exported = await lab(1, 'export', { space, roomId })

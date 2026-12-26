@@ -4,6 +4,7 @@ import { validateArchive } from '../../replay/archive.mjs'
 import { names } from '../engines.mjs'
 import { hash, home, lifetime, replay, samplesFor } from '../scenarios.mjs'
 import { call, clientPath, listen, setupPath } from './https.mjs'
+import { simulation } from './network.mjs'
 import { delivery } from './delivery.mjs'
 
 const missing = () => Object.assign(Error('Unknown workspace'), { status: 404 })
@@ -50,10 +51,12 @@ export async function nativeRooms(config, engine, storage) {
     }
     return instances.get(scope)
   }
+  const links = simulation(config, engine, directory, runtime)
   const worker = delivery(
     storage,
     runtime,
     peers.map((p) => p.serverName),
+    links.paused,
   )
   async function directory(scope) {
     const row = await storage.read(catalog(scope))
@@ -141,12 +144,13 @@ export async function nativeRooms(config, engine, storage) {
     const row = await storage.read(route(id))
     if (!row) throw missing()
     const { scope, expires } = JSON.parse(row.data)
+    await links.receive(scope, body.origin)
     return runtime(scope, expires).handle(request)
   }
 
   // A trusted lab front end may pick a synthetic role. Its owning application
   // exchanges that role for a local session and performs the Matrix client call.
-  async function client(request) {
+  async function client(request, source = engine) {
     const path = new URL(request.url).pathname.slice(clientPath.length)
     const allowed =
       request.method === 'GET'
@@ -166,6 +170,10 @@ export async function nativeRooms(config, engine, storage) {
         !data.rooms.some((r) => r.people.some((p) => p.mxid === mxid(id, engine))))
     )
       throw missing()
+    // Authenticate the caller by its pinned certificate, never by a browser
+    // header. A restarted sender may have already forgotten its test setting.
+    if (request.method === 'PUT' && links.blocked(scope, source))
+      throw Object.assign(Error('Isolated role'), { status: 409 })
     const chat = runtime(scope, data.expires)
     const key = scope + '/' + id
     let session = tokens.get(key)
@@ -184,12 +192,15 @@ export async function nativeRooms(config, engine, storage) {
     const scope = hash(space)
     return {
       userId: mxid(id, name),
+      blocked: () => links.blocked(scope, name),
       async request(method, parts, { query, body, signal } = {}) {
         const path =
           clientPath +
           parts.map(encodeURIComponent).join('/') +
           (query ? '?' + new URLSearchParams(query) : '')
         const headers = { 'x-demo-scope': scope, 'x-demo-user': id }
+        if (method === 'PUT' && links.blocked(scope, name))
+          throw Object.assign(Error('Isolated role'), { status: 409 })
         if (name !== engine) return call(config, name, path, { method, headers, body, signal })
         const request = new Request('https://local' + path, {
           method,
@@ -225,11 +236,17 @@ export async function nativeRooms(config, engine, storage) {
       const invites = participants(scope, info).filter((id) => id !== local.userId)
       let state = await api.create(local.userId, invites)
       const room = { id: state[0].room_id, ...info }
-      const coordinate = (name, action) => {
+      const coordinate = async (name, action) => {
         const body = { scope, room, state, action }
-        return name === engine
-          ? setup(body)
-          : call(config, name, setupPath, { method: 'PUT', body })
+        try {
+          return await (name === engine
+            ? setup(body)
+            : call(config, name, setupPath, { method: 'PUT', body }))
+        } catch (error) {
+          // Never log room links, database errors, chat contents or credentials.
+          console.warn('Sample setup failed', engine, name, action, index, error.status ?? 503)
+          throw error
+        }
       }
       for (const name of names) state = (await coordinate(name, 'join')).state
       await Promise.all(names.map((n) => coordinate(n, 'install')))
@@ -238,19 +255,30 @@ export async function nativeRooms(config, engine, storage) {
       return room
     }
     const rooms = []
-    for (let i = 0; i < spaces.length; i += 2) {
-      rooms.push(
-        ...(await Promise.all(spaces.slice(i, i + 2).map((sample, j) => provision(sample, i + j)))),
-      )
+    // All the sample rooms share one workspace document per app. Finish
+    // installing and replaying a room before competing for that same row
+    // with the next install. The three independent hosts still install in parallel.
+    for (const [index, sample] of spaces.entries()) {
+      rooms.push(await provision(sample, index))
     }
     return { space, rooms }
   }
-  const server = await listen(config, { setup, client, matrix })
+  const server = await listen(config, { setup, client, matrix, network: links.local })
   await worker.resume()
   const close = () => {
     worker.close()
     server.closeAllConnections()
     server.close()
   }
-  return { create, open, serverName, reader, actor, hosts, implementation: 'typescript', close }
+  return {
+    create,
+    open,
+    serverName,
+    reader,
+    actor,
+    hosts,
+    network: links.network,
+    implementation: 'typescript',
+    close,
+  }
 }

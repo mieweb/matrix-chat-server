@@ -1,5 +1,5 @@
 import { sharedRooms } from './shared-rooms.js'
-import { outbox } from './outbox.js'
+import { outbox, queuedIds } from './outbox.js'
 import { eventId } from './pdu.js'
 import type { PushHook } from '../notifications.js'
 import { MatrixError } from '../errors.js'
@@ -161,6 +161,14 @@ export function federation(
       verifyPeer,
       queryProfile,
       rooms: shared?.api,
+      // Count each outstanding delivery once, including a room event that
+      // has been copied into the FIFO but not yet removed from the room.
+      async pending() {
+        const staged = await shared?.pending()
+        const ids = await queuedIds(storage, name)
+        for (const id of staged ?? []) ids.add(id)
+        return ids.size
+      },
       async flush(destination: string) {
         await ready()
         const pending = queue(destination)

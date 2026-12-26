@@ -10,6 +10,7 @@ fi
 repo=mieweb/matrix-chat-server
 rev=$(git rev-parse HEAD)
 tag="os-preview-${rev:0:12}"
+bootstrap=$(shasum -a 256 examples/public-lab/deploy/pull.sh | cut -d ' ' -f 1)
 test "$(gh api "repos/$repo/commits/$rev" --jq .sha)" = "$rev"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -27,5 +28,16 @@ Synthetic SuperChat lab preview built from $rev for Linux x64.
 NOTES
 gh release create "$tag" matrix-lab.tar.gz matrix-lab.tar.gz.sha256 --repo "$repo" \
   --target "$rev" --prerelease --title "SuperChat Matrix lab · ${rev:0:12}" --notes-file notes.md
-printf 'Guest command from a trusted checkout of %s\n' "$rev"
-printf 'bash examples/public-lab/deploy/pull.sh %s %s\n' "$rev" "$digest"
+cat <<RUN
+Run this complete command on the lab guest as root.
+(
+  set -eu
+  script=\$(mktemp)
+  trap 'rm -f "\$script"' EXIT
+  curl --proto '=https' --fail --silent --show-error --retry 3 --max-time 45 \
+    -o "\$script" "https://raw.githubusercontent.com/$repo/$rev/examples/public-lab/deploy/pull.sh"
+  echo "$bootstrap  \$script" | sha256sum -c -
+  bash "\$script" "$rev" "$digest"
+  bash "/opt/superchat-matrix/releases/$rev/activate.sh" deploy
+)
+RUN

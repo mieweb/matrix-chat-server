@@ -2,7 +2,7 @@
 
 Two Fastify applications can share a conversation, exchange edits and reconfirm replies using their own accounts, HTTP listeners and MIE ChimeraDB storage. Each application runs the TypeScript package without Synapse, Python, application-service credentials or a snapshot bridge.
 
-**Shared rooms require explicit host approval.** The native test covers a fixed membership, signed Matrix room events and private review notices. The [public lab](../examples/public-lab/README.md) still uses Synapse for its shared rooms. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks the remaining work.
+**Shared rooms require explicit host approval.** The native test covers a fixed membership, signed Matrix room events and private review notices. The [lab deployment](../examples/public-lab/README.md) uses the same native exchange through three different applications and databases. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks the remaining work.
 
 ## Run the native test first
 
@@ -122,6 +122,8 @@ sequenceDiagram
 2. On the receiving host, merge `/sync` and paginated history by event ID. Run `projectTimeline` on the authorized events. Preserve the snapshot used by the author at composition time. The [SuperChat event guide](superchat-events.md) shows the exact context, replacement and confirmation fields.
 3. The test changes a coffee invitation into a request to fake an emergency. Sam's six replies and Jordan's one need review. Riley's reply to the new wording stays current. Only affected local accounts receive private review notices. The test push hook has one subscriber.
 4. Sam reconfirms one reply, then five in one event. With both delivery workers paused, a second edit races a confirmation. On reconnect the old confirmation cannot endorse the new wording. A client repeating that outdated request gets HTTP 409. A new confirmation can cover all six replies.
+
+A host can call `await chat.federation!.pending()` to sample the outstanding delivery count across destinations. Each room event counts once per destination, including during transfer into the transaction queue. The count includes queued device transactions and sends awaiting acknowledgement. A zero count alone cannot establish that remote histories agree. Compare the room events separately.
 
 The sender durably saves a signed room event and its delivery destinations with the local timeline. The worker copies the event into the same ordered transaction queue used for device messages. A stable ID per destination and event allows a retry after a crash. A receipt must cover the specific event and contain no error. The receiving host verifies the request, event signature, content hash, room, sender, membership, predecessors, depth and authorization references before applying the transaction. It saves the receipt, projected client events, graph links, sync positions and private notices together.
 

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { createMemoryStorage, createMatrixServer, federationPublicKey } from '../dist/index.js'
+import { sharedRooms } from '../dist/federation/shared-rooms.js'
+import { outbox } from '../dist/federation/outbox.js'
 import { authorization } from '../dist/federation/signing.js'
 import { signPdu, eventId } from '../dist/federation/pdu.js'
 import {
@@ -26,6 +28,8 @@ async function pair() {
   for (const h of [alice, sam]) {
     const other = h === alice ? sam : alice
     const storage = createMemoryStorage()
+    h.storage = storage
+    h.queue = outbox(storage, h.serverName, other.serverName, async () => {})
     h.start = (rooms = true) =>
       createMatrixServer({
         serverName: h.serverName,
@@ -82,6 +86,47 @@ async function pair() {
   }
   return { alice, sam, state, invite, room }
 }
+
+test('pending counts one delivery across the handoff from the room to the outbox', async () => {
+  const { alice, sam } = await pair()
+  const count = alice.chat.federation.pending
+  assert.equal(await count(), 0)
+  const id = await alice.send(text('Coffee?'))
+  assert.equal(await count(), 1)
+  const [pdu] = await alice.pending()
+  await alice.queue.enqueueRoom(id, pdu)
+  assert.equal(await count(), 1)
+  assert.equal(await sam.chat.federation.pending(), 0)
+  await alice.queue.enqueue('device', { type: 'test' })
+  assert.equal(await count(), 2)
+})
+
+test('after a split, room installation order cannot reorder the same destination queue', async () => {
+  const { alice, sam } = await pair()
+  const state = await sam.api.join(await alice.api.create(alice.user, [sam.user]), sam.user)
+  const laterRoom = await alice.api.install(state)
+  const send = 'rooms/' + encodeURIComponent(laterRoom) + '/send/m.room.message/'
+  await alice.request(send + 'a', 'PUT', text('First, in room two'))
+  await alice.send(text('Second, in room one'))
+  await alice.request(send + 'b', 'PUT', text('Third, in room two'))
+  const sent = []
+  const queue = outbox(alice.storage, alice.serverName, sam.serverName, async (_, body) => {
+    sent.push(body.pdus[0].content.body)
+  })
+  const rooms = sharedRooms(
+    alice.serverName,
+    alice.storage,
+    alice.signer,
+    () => sam.pin,
+    async () => true,
+    async () => {},
+  )
+  await rooms.transfer(sam.serverName, queue)
+  assert.equal(await alice.chat.federation.pending(), 3)
+  await queue.flush()
+  assert.deepEqual(sent, ['First, in room two', 'Second, in room one', 'Third, in room two'])
+  assert.equal(await alice.chat.federation.pending(), 0)
+})
 
 function change(pdu, host, patch) {
   const { signatures, hashes, ...input } = pdu
