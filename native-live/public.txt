@@ -1,0 +1,89 @@
+Public SuperChat lab    2026-12-26 UTC
+Release 5bb3fabfc0710cf93dc16b85779eb0c201e58798
+https://github.com/mieweb/matrix-chat-server/releases/tag/os-preview-5bb3fabfc071
+
+Native TypeScript Matrix federation
+The lab and Hono URLs both start on Hono. Fastify and Meteor are separate homeservers.
+The first open overlapped guest activation and used the HTTP 202 job receipt.
+The next three opens used the same invitation and returned the same seven room IDs.
+The API and browser tests used fresh synthetic conversations.
+
+200 lab /
+200 lab /api/config
+200 lab /matrix/
+200 lab /_matrix/client/versions
+lab rejected internal and cross-origin requests
+200 hono /
+200 hono /api/config
+200 hono /matrix/
+200 hono /_matrix/client/versions
+hono rejected internal and cross-origin requests
+200 fastify /
+200 fastify /api/config
+200 fastify /matrix/
+200 fastify /_matrix/client/versions
+fastify rejected internal and cross-origin requests
+200 meteor /
+200 meteor /api/config
+200 meteor /matrix/
+200 meteor /_matrix/client/versions
+meteor rejected internal and cross-origin requests
+lab 200 hono SQLite hono.native.test:19441 typescript 7 rooms 59 polls 127116 ms
+hono 200 hono SQLite hono.native.test:19441 typescript 7 rooms 0 polls 214 ms
+fastify 200 fastify ChimeraDB fastify.native.test:19442 typescript 7 rooms 0 polls 490 ms
+meteor 200 meteor MongoDB meteor.native.test:19443 typescript 7 rooms 0 polls 214 ms
+matrix opened three workspaces with consistent room IDs and identities.
+All three hosts revoked their own lab sessions. Reopening the same invitation creates fresh sessions.
+Fastify edit and Meteor reconfirmation matched via live sync and history on all three hosts.
+Three host comparisons and one Fastify → Meteor → Hono archive round trip passed.
+Hono → Fastify invitation, distinct roles and live edit passed.
+Meteor reconfirmation reached Fastify and survived reload.
+Hono reconfirmation reached both Fastify and Meteor.
+A single Meteor bulk action confirmed all five replies on every server.
+Retired invitations offer fresh samples without silently switching rooms.
+matrix three host matches, live inspector, JSON export and independent reimport passed.
+Browser on lab
+hono SQLite matrix discovery and public access boundaries passed
+Shared room, role isolation, live confirmation, reload and invalidation passed
+Desktop, 390px phone, bulk review and all five replies after reload passed
+Browser on hono
+hono SQLite matrix discovery and public access boundaries passed
+Shared room, role isolation, live confirmation, reload and invalidation passed
+Desktop, 390px phone, bulk review and all five replies after reload passed
+Browser on fastify
+fastify ChimeraDB matrix discovery and public access boundaries passed
+Shared room, role isolation, live confirmation, reload and invalidation passed
+Desktop, 390px phone, bulk review and all five replies after reload passed
+Browser on meteor
+meteor MongoDB matrix discovery and public access boundaries passed
+Shared room, role isolation, live confirmation, reload and invalidation passed
+Desktop, 390px phone, bulk review and all five replies after reload passed
+
+Public panel checksums (SHA-256)
+200 https://superchat-lab.os.mieweb.org/matrix/panel.js c21524c2e8d2c66e780f1652050fcb9e0db5516e1920fc25aae3cfa14b97e631
+200 https://superchat-hono.os.mieweb.org/matrix/panel.js c21524c2e8d2c66e780f1652050fcb9e0db5516e1920fc25aae3cfa14b97e631
+200 https://superchat-fastify.os.mieweb.org/matrix/panel.js c21524c2e8d2c66e780f1652050fcb9e0db5516e1920fc25aae3cfa14b97e631
+200 https://superchat-meteor.os.mieweb.org/matrix/panel.js c21524c2e8d2c66e780f1652050fcb9e0db5516e1920fc25aae3cfa14b97e631
+
+Invalid job checks
+lab rejected unknown and mixed polling requests
+hono rejected unknown and mixed polling requests
+fastify rejected unknown and mixed polling requests
+meteor rejected unknown and mixed polling requests
+
+Separate comparison with the private bridge explicitly enabled
+bridge opened three workspaces with consistent room IDs and identities.
+Fastify edit and Meteor reconfirmation matched via live sync and history on all three hosts.
+Three host comparisons and one Fastify → Meteor → Hono archive round trip passed.
+Hono → Fastify invitation, distinct roles and live edit passed.
+Meteor reconfirmation reached Fastify and survived reload.
+bridge three host matches, live inspector, JSON export and independent reimport passed.
+
+Original demo at the site root
+Matched all participants on all three backends — Coffee after standup
+Shared room, live updates, reconnect, conflict and scoped notices passed.
+Matched all participants on all three backends — Store or cheeseburger?
+Matched all participants on all three backends — Five replies to review
+Matched all participants on all three backends — The train changed twice
+Matched all participants on all three backends — Café by the river ☕
+Bulk confirmation, stale-write rejection and Meteor → Fastify → Hono passed.
