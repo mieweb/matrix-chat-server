@@ -70,7 +70,7 @@ For a serverless host, use durable storage with atomic writes across instances. 
 | Media            | File uploads, media downloads, thumbnails and attachments are unsupported.                                                                                                                                       |
 | Retention        | No automatic expiration, session cleanup or retention policy. The pilot enforces a combined 8 MiB limit for room history, transactions and notices. Redaction does not erase snapshots or other clients’ copies. |
 | Notifications    | Private sync notices and a host-driven outbox for reviews. Only a test delivery hook has been exercised. No APNs, FCM, Web Push, editable Matrix push rules or push gateway.                                     |
-| Federation       | Disabled. No server discovery, signing identity, trusted peers, remote room joins, state resolution or cross-server synchronization.                                                                             |
+| Federation       | Disabled. The [offline signing check](operations.md#check-the-host-signing-identity-offline) exercises host recovery only. No signed requests or remote rooms.                                                   |
 | Distribution     | Unpublished, private npm package in a public source repository. Approval of source reuse, identity policy, release scope, security and rollback still belongs to the project owners.                             |
 
 Replaying a synthetic archive creates a new room and event history with new server timestamps. Real-time updates in the example require participants to use the same installation. No server exchanges events with another installation.
