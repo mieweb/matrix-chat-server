@@ -56,6 +56,12 @@ Run `npm run build && node --test test/federation-membership.test.mjs` with Node
 
 This pilot implements creator-managed membership for native peers using the same initial room policy, shared history, immutable power levels and bounded [history repair](native-federation.md#recover-missing-history). The resident for invitation handshakes is the creator's server. The host should keep the creator joined while inviting new users. Third-party invites, public joins, arbitrary discovery, changes to power levels and migration of existing fixed rooms are outside this mode. The [separate Synapse comparison](native-federation.md#optional-synapse-interoperability-test) exercises a different room fixture.
 
+### When a join response is lost
+
+Retry the same join. The joining server saved the signed reply before sending it. A delayed response cannot use an earlier invitation to authorize a new membership. If the creator removes the user before the joining server installs the room, the signed removal for that exact pending join cancels it without granting history. A new invitation is required.
+
+If another transaction is already blocking the ordered queue ahead of that removal, the pilot does not skip it. Keep the queue intact and inspect both stores. Restoring an authorized snapshot may be necessary. The [interrupted join tests](../test/membership-rejoin.test.mjs) exercise a removal as the next transaction, including a lost receipt and restarts.
+
 ## Resolve a split
 
 Suppose Alice removes Sam on one server while Sam, still isolated, confirms a reply on another. When a server learns of the removal first, it keeps the later confirmation out of client history. Sam's confirmation cannot establish agreement on that server. A server that already accepted a message before learning of the removal keeps that earlier history. The resolved membership controls further access on every server. After a rejoin, an old queued confirmation, message or redaction cannot use the new membership to pass authorization. The event must reference the membership in effect when the receiver admits it.
