@@ -229,7 +229,9 @@ export function dynamicMembership(
         publish(room, pdu, server, data, position)
       }
       if (status === 'join') {
-        requireRoom(membership(room, pdu.sender) === 'join')
+        requireRoom(
+          resolvedState(room).some((e) => e.event_id === ref && e.content.membership === 'join'),
+        )
         response = joinResponse(room, pdu, server)
       }
       return !retry

@@ -60,7 +60,7 @@ This pilot implements creator-managed membership for native peers using the same
 
 Suppose Alice removes Sam on one server while Sam, still isolated, confirms a reply on another. When a server learns of the removal first, it keeps the later confirmation out of client history. Sam's confirmation cannot establish agreement on that server. A server that already accepted a message before learning of the removal keeps that earlier history. The resolved membership controls further access on every server.
 
-For these invite-only rooms, every new event names its predecessors and the state that authorized it. The server checks that state and the current state separately.
+For these invite-only rooms, every new event names its predecessors and the state that authorized it. The server checks that state and the current state separately. Accepting or declining an invitation requires the exact invitation the user received. A delayed answer cannot decide a newer invitation, and a delayed departure cannot undo a later rejoin.
 
 - A signature, room policy, authorization or predecessor failure prevents the transaction from committing. This pilot rejects that batch as a unit. A sender must resolve the error before that queue can advance.
 - An otherwise valid event can no longer be authorized by current membership. The server records this [soft failure](https://spec.matrix.org/v1.20/server-server-api/#soft-failure) as a signed graph entry. It cannot trigger a notification, redact a message, change a review, become a parent for a new local message or start a history read. An accepted descendant can still require the entry for verification.

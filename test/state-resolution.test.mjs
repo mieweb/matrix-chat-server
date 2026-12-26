@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { vectors, resolve } from './interop/resolution.mjs'
 
 import { randomUUID } from 'node:crypto'
-import { eventId } from '../dist/federation/pdu.js'
+import { eventId, signPdu } from '../dist/federation/pdu.js'
 import { signNext } from '../dist/federation/room-graph.js'
 import { membershipHosts } from './membership-hosts.mjs'
 import {
@@ -237,4 +237,46 @@ test('a late losing state event cannot overwrite current state in either sync fo
       assert.deepEqual(view.timeline.events, [])
     }
   }
+})
+
+test('a late answer cannot accept or decline a different invitation after a removal', async (t) => {
+  const [alex, sam] = await membershipHosts(t)
+  const id = await alex.api.create(alex.user)
+  const root = '/_matrix/federation/'
+  const path = encodeURIComponent(id) + '/'
+  await alex.api.invite(id, alex.user, sam.user)
+  const answers = []
+  for (const action of ['join', 'leave']) {
+    const { event } = await sam.signed(
+      alex,
+      root + 'v1/make_' + action + '/' + path + encodeURIComponent(sam.user) + '?ver=11',
+    )
+    const pdu = signPdu(
+      { ...event, origin: sam.serverName, origin_server_ts: Date.now() + 60000 },
+      sam.serverName,
+      sam.signer,
+    )
+    answers.push([root + 'v2/send_' + action + '/' + path + encodeURIComponent(eventId(pdu)), pdu])
+  }
+  await sam.api.join(id, sam.user)
+  const joined = await sam.room(id)
+  const first = joined.graph.heads[0]
+  const retried = [
+    root + 'v2/send_join/' + path + encodeURIComponent(first),
+    joined.graph.pdus[first],
+  ]
+  await alex.api.kick(id, alex.user, sam.user)
+  await alex.flush(sam)
+  await alex.api.invite(id, alex.user, sam.user)
+  for (const [uri, pdu] of answers) await sam.signed(alex, uri, pdu, 403)
+  // Relaying the same signed answers through /send cannot bypass the check.
+  await transact(
+    sam,
+    alex,
+    answers.map(([, pdu]) => pdu),
+  )
+  for (const [, pdu] of answers)
+    assert.equal((await alex.room(id)).graph.softFailed[eventId(pdu)], true)
+  await sam.api.join(id, sam.user)
+  await sam.signed(alex, ...retried, 403)
 })

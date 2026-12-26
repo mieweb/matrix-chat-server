@@ -46,7 +46,15 @@ export function applyMembership(room: Room, pdu: Pdu, server: string, incoming =
   requireRoom(room.graph?.dynamic)
   const before = checkLinks(room, pdu)
   requireRoom(allowedMembership(before, pdu))
-  const soft = !allowedMembership(room, pdu)
+  // A signed reply to an earlier invitation cannot decide a newer one.
+  // A delayed self-leave also cannot cancel a subsequent rejoin.
+  const sameMembership =
+    pdu.sender !== pdu.state_key ||
+    roomState(room).some(
+      (e) =>
+        e.type === member && e.state_key === pdu.sender && pdu.auth_events.includes(e.event_id),
+    )
+  const soft = !sameMembership || !allowedMembership(room, pdu)
   requireRoom(!soft || incoming)
   const host = userParts(pdu.state_key).server
   if (pdu.content.membership === 'invite') requireRoom(pdu.signatures[host])
