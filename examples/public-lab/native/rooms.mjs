@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { createMatrixServer } from '@mieweb/matrix-chat-server'
+import { createEventStorage, createMatrixServer } from '@mieweb/matrix-chat-server'
 import { validateArchive } from '../../replay/archive.mjs'
 import { names } from '../engines.mjs'
 import { hash, home, lifetime, replay, samplesFor } from '../scenarios.mjs'
@@ -55,7 +55,7 @@ export async function nativeRooms(config, engine, storage) {
     const chat = createMatrixServer({
       serverName,
       identity,
-      storage: scoped,
+      storage: createEventStorage(scoped, serverName),
       federation: {
         ...federation,
         dynamicMembership,

@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { MongoClient } from 'mongodb'
+import { createDocumentStorage, createEventStorage } from '../dist/index.js'
 import {
   CONTEXT,
   RECONFIRM,
@@ -188,33 +189,43 @@ async function client(origin, space, id, actor) {
 }
 
 async function durableEvents({ sqlite, space, id, names }) {
-  const key = (i) =>
-    'native/' + createHash('sha256').update(space).digest('hex') + '/' + names[i] + '/rooms'
+  const prefix = 'native/' + createHash('sha256').update(space).digest('hex') + '/'
   const file = new DatabaseSync(sqlite, { readOnly: true })
   async function stored(i) {
-    if (i === 0) return file.prepare('SELECT data FROM matrix_state WHERE id=?').get(key(i))
-    const db = await MongoClient.connect(i === 1 ? chimera : mongo)
+    const client = i ? await MongoClient.connect(i === 1 ? chimera : mongo) : undefined
     try {
-      return await db
-        .db()
-        .collection(i === 1 ? 'matrix_preview' : 'superchat_matrix_lab')
-        .findOne({ _id: key(i) })
+      const adapter =
+        client &&
+        createDocumentStorage(
+          client.db().collection(i === 1 ? 'matrix_preview' : 'superchat_matrix_lab'),
+        )
+      const select = file.prepare('SELECT version, data FROM matrix_state WHERE id=?')
+      const reads = new Set()
+      const scoped = {
+        async read(key) {
+          if (key.startsWith(names[i] + '/event/')) reads.add(key)
+          return adapter ? adapter.read(prefix + key) : select.get(prefix + key)
+        },
+        async compareAndSwap() {
+          throw Error('Unexpected write from read-only inspection')
+        },
+      }
+      // Read the database independently of the application and its process cache.
+      const head = JSON.parse((await scoped.read(names[i] + '/rooms')).data)
+      assert.equal(head.format, 'matrix.events/1')
+      assert.ok(!head.pending && !head.rooms.some((r) => r.events))
+      const room = await createEventStorage(scoped, names[i]).readRoom(id)
+      assert.ok(room?.graph, databases[i] + ' must contain predecessor and auth links')
+      const events = new Map(room.events.map((e) => [e.event_id, e]))
+      assert.equal(room.events.length, events.size)
+      assert.equal(reads.size, Object.keys(room.graph.links).length)
+      return events
     } finally {
-      await db.close()
+      await client?.close()
     }
   }
   try {
-    return await Promise.all(
-      engines.map(async (_, i) => {
-        const doc = await stored(i)
-        assert.ok(doc?.data, databases[i] + ' must contain native room state')
-        const room = JSON.parse(doc.data).rooms.find((r) => r.id === id)
-        assert.ok(room?.graph, databases[i] + ' must contain predecessor and auth links')
-        const events = new Map(room.events.map((e) => [e.event_id, e]))
-        assert.equal(room.events.length, events.size)
-        return events
-      }),
-    )
+    return await Promise.all(engines.map((_, i) => stored(i)))
   } finally {
     file.close()
   }
