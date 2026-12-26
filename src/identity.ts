@@ -28,13 +28,19 @@ interface Device {
   generation: number
 }
 
-export function sessions<S>(serverName: string, identity: Identity<S>, storage: Storage) {
+export function sessions<S>(
+  serverName: string,
+  identity: Identity<S>,
+  storage: Storage,
+  indexDevices = false,
+) {
   const key = (token: string) =>
     serverName + '/session/' + createHash('sha256').update(token).digest('hex')
+  const address = (deviceId: string) => serverName + '/federation/device/' + deviceId
   const accountKey = (id: string) => serverName + '/account/' + localUserId(id, serverName)
   async function generation(id: string) {
     const row = await storage.read(accountKey(id))
-    if (row?.data === 'retired') throw invalid()
+    if (row?.data === 'retired') return null
     return row?.version ?? 0
   }
   async function revokeUser(id: string, options: { retire?: boolean } = {}) {
@@ -57,7 +63,7 @@ export function sessions<S>(serverName: string, identity: Identity<S>, storage: 
     const account = await identity.authenticate(session)
     if (!account) throw invalid()
     const issuedGeneration = await generation(account.id)
-    if (!(await identity.isActive(account.id))) throw invalid()
+    if (issuedGeneration === null || !(await identity.isActive(account.id))) throw invalid()
     const user_id = localUserId(account.id, serverName)
     const access_token = randomBytes(32).toString('base64url')
     const device_id = randomBytes(16).toString('hex')
@@ -69,11 +75,36 @@ export function sessions<S>(serverName: string, identity: Identity<S>, storage: 
       expires: Date.now() + expires_in_ms,
     }
     if (!(await storage.compareAndSwap(key(access_token), 0, JSON.stringify(data)))) throw invalid()
+    // Index only a digest, never a bearer credential. A revoked, disabled or
+    // expired device cannot become a target through this secondary lookup.
+    if (indexDevices && !(await storage.compareAndSwap(address(device_id), 0, key(access_token))))
+      throw invalid()
     // A revocation during host validation must invalidate this exchange too.
     if (issuedGeneration !== (await generation(account.id))) throw invalid()
     return { user_id, access_token, device_id, expires_in_ms }
   }
 
+  async function current(data: string) {
+    const device: Device | null = JSON.parse(data)
+    if (
+      !device ||
+      device.expires <= Date.now() ||
+      device.generation !== (await generation(device.id)) ||
+      !(await identity.isActive(device.id))
+    )
+      return
+    return device
+  }
+  async function activeUntil(user: string, deviceId: string) {
+    if (!indexDevices || !/^[a-f0-9]{32}$/.test(deviceId)) return
+    const entry = await storage.read(address(deviceId))
+    if (!entry) return
+    const row = await storage.read(entry.data)
+    if (!row) return
+    const device = await current(row.data)
+    if (device?.device === deviceId && localUserId(device.id, serverName) === user)
+      return device.expires
+  }
   async function resolve(headers: Headers, logout = false) {
     const value = headers.get('authorization')
     if (!value) throw new MatrixError(401, 'M_MISSING_TOKEN', 'A bearer token is required')
@@ -81,14 +112,8 @@ export function sessions<S>(serverName: string, identity: Identity<S>, storage: 
     if (!token) throw invalid()
     const row = await storage.read(key(token))
     if (!row) throw invalid()
-    const device: Device | null = JSON.parse(row.data)
-    if (
-      !device ||
-      device.expires <= Date.now() ||
-      device.generation !== (await generation(device.id)) ||
-      !(await identity.isActive(device.id))
-    )
-      throw invalid()
+    const device = await current(row.data)
+    if (!device) throw invalid()
     if (logout && !(await storage.compareAndSwap(key(token), row.version, 'null'))) throw invalid()
     return { user_id: localUserId(device.id, serverName), device_id: device.device }
   }
@@ -104,5 +129,8 @@ export function sessions<S>(serverName: string, identity: Identity<S>, storage: 
       throw new MatrixError(403, 'M_FORBIDDEN', 'Expired or invalid login ticket')
     return exchange(session)
   }
-  return { exchange, resolve, login, revokeUser }
+  async function isActive(id: string) {
+    return (await generation(id)) !== null && (await identity.isActive(id))
+  }
+  return { exchange, resolve, login, revokeUser, activeUntil, isActive }
 }

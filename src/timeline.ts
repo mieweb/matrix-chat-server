@@ -1,3 +1,4 @@
+import type { devices } from './federation/devices.js'
 import { createHash } from 'node:crypto'
 import { RECONFIRM, validReconfirmation } from './revisions.js'
 import { recordNotices, delivery, type NoticeRow } from './notifications.js'
@@ -48,10 +49,13 @@ async function sync(
   allowed: Allowed,
   query: URLSearchParams,
   limit: number,
+  deviceId: string,
+  inbox?: ReturnType<typeof devices>,
 ) {
   const since = query.get('since')
-  const cursor = since?.match(/^s(\d+)(?:\.([A-Za-z0-9_-]{43}))?$/)
+  const cursor = since?.match(/^s(\d+)(?:\.([A-Za-z0-9_-]{43}))?(?:~([A-Za-z0-9_-]{32}))?$/)
   if (since !== null && (!cursor || Number(cursor[1]) > version)) throw bad()
+  if (!inbox && cursor?.[3]) throw bad()
   const visibleRooms = []
   const hidden = []
   for (const room of data.rooms) {
@@ -121,21 +125,30 @@ async function sync(
       content: { room_id: n.roomId, edit_id: n.editId },
     }))
   const rooms = { join, invite, leave }
-  const changed = reset || Object.values(rooms).some((group) => Object.keys(group).length)
+  const pending = await inbox?.read(userId, deviceId, cursor?.[3])
+  const changed =
+    !!pending?.events.length ||
+    reset ||
+    Object.values(rooms).some((group) => Object.keys(group).length)
   return {
     changed,
     body: {
-      next_batch: 's' + version + (scope ? '.' + scope : ''),
+      next_batch:
+        's' + version + (scope ? '.' + scope : '') + (pending?.next ? '~' + pending.next : ''),
       ...(reset && { 'org.mieweb.superchat.reset': true }),
       rooms,
       account_data: { events: notices },
       presence: { events: [] },
-      to_device: { events: [] },
+      to_device: { events: pending?.events ?? [] },
     },
   }
 }
 
-export function timeline<S>(options: Options<S>, resolve: Resolve) {
+export function timeline<S>(
+  options: Options<S>,
+  resolve: Resolve,
+  inbox?: ReturnType<typeof devices>,
+) {
   const { serverName, identity, storage } = options
   const key = serverName + '/rooms'
   async function read() {
@@ -160,6 +173,8 @@ export function timeline<S>(options: Options<S>, resolve: Resolve) {
       const allowed: Allowed = async (method, path) =>
         identity.authorize ? identity.authorize(actor, { method, path: [...path] }) : true
       if (!(await allowed(method, path))) throw denied()
+      if (inbox && method === 'PUT' && path.length === 3 && path[0] === 'sendToDevice')
+        return inbox.enqueue(userId, deviceId, path[1], path[2], body)
       const setup = clientSetup(method, path)
       if (setup) return setup
       if (path[0] === 'user' && path[2] === 'filter')
@@ -167,7 +182,16 @@ export function timeline<S>(options: Options<S>, resolve: Resolve) {
       const { data, version } = await read()
       if (watching) {
         limit ??= await filters(storage, serverName, userId).limit(query)
-        const { body: result, changed } = await sync(data, version, userId, allowed, query, limit)
+        const { body: result, changed } = await sync(
+          data,
+          version,
+          userId,
+          allowed,
+          query,
+          limit,
+          deviceId,
+          inbox,
+        )
         if (!query.has('since') || changed || Date.now() >= deadline) {
           await resolve(headers)
           return result

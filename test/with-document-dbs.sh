@@ -29,13 +29,13 @@ uri() {
 }
 
 case "${1:-}" in
-  --hosts) MATRIX_MONGO_URI= ;; # Meteor starts its own disposable MongoDB.
+  --hosts|--native) MATRIX_MONGO_URI= ;; # These exercises need only ChimeraDB.
   '')
     MONGO_INITDB_ROOT_PASSWORD=$(random)
     mongo=$(start -e MONGO_INITDB_ROOT_USERNAME=root mongo:8)
     MATRIX_MONGO_URI=$(uri "$mongo")
     ;;
-  *) echo 'Usage: sh test/with-document-dbs.sh [--hosts]' >&2; exit 2 ;;
+  *) echo 'Usage: sh test/with-document-dbs.sh [--hosts|--native]' >&2; exit 2 ;;
 esac
 MONGO_INITDB_ROOT_PASSWORD=$(random)
 MARIADB_ROOT_PASSWORD=$(random)
@@ -65,6 +65,10 @@ for (const name of ['MATRIX_MONGO_URI', 'MATRIX_CHIMERA_URI']) {
   }
 }
 NODE
+if [ "${1:-}" = --native ]; then
+  sh test/native-pair.sh
+  exit 0
+fi
 if [ "${1:-}" = --hosts ]; then
   node --test test/host-isolation.mjs
   exit 0
@@ -72,3 +76,4 @@ fi
 # Separate suites share ChimeraDB's oplog clock. Keep deliberate races inside
 # each test while preventing fixture cleanup from racing an unrelated suite.
 node --test --test-concurrency=1 test/*.test.mjs
+sh test/native-pair.sh

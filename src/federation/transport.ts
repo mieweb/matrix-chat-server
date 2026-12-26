@@ -1,0 +1,110 @@
+import { request } from 'node:https'
+import { MatrixError } from '../errors.js'
+import { assertServerName } from '../server-name.js'
+import {
+  authorization,
+  validKeyId,
+  validPublicKey,
+  verifyServerKeys,
+  type Signer,
+} from './signing.js'
+
+export interface Peer {
+  serverName: string
+  keyId: string
+  /** Raw Ed25519 public key, unpadded standard base64, provisioned out of band. */
+  publicKey: string
+  /** Explicit HTTPS origin. No redirects, delegation or automatic discovery. */
+  baseUrl?: string
+  ca?: string
+}
+
+const unavailable = () => new MatrixError(502, 'M_UNKNOWN', 'Federation peer unavailable')
+export const serverKeyPath = '/_matrix/key/v2/server'
+
+/** Only configured endpoints can be contacted. No user-derived hosts or paths. */
+export function connection(origin: string, signer: Signer, peer: Peer) {
+  const { serverName: destination, keyId, publicKey, ca } = peer
+  assertServerName(destination)
+  const endpoint = new URL(peer.baseUrl ?? 'https://' + destination)
+  if (
+    destination === origin ||
+    !validKeyId(keyId) ||
+    !validPublicKey(publicKey) ||
+    endpoint.protocol !== 'https:' ||
+    endpoint.username ||
+    endpoint.password ||
+    endpoint.pathname !== '/' ||
+    endpoint.search ||
+    endpoint.hash
+  )
+    throw new Error('Invalid federation peer')
+
+  async function getResponse(uri: string, auth?: string, content?: object) {
+    const result = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const body = content && JSON.stringify(content)
+      const req = request(
+        endpoint,
+        {
+          path: uri,
+          method: body ? 'PUT' : 'GET',
+          ca,
+          rejectUnauthorized: true,
+          agent: false,
+          signal: AbortSignal.timeout(9000),
+          headers: {
+            ...(auth && { authorization: auth }),
+            ...(body && {
+              'content-type': 'application/json',
+              'content-length': Buffer.byteLength(body),
+            }),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = []
+          let size = 0
+          res.on('error', reject)
+          if (res.statusCode !== 200) {
+            reject(unavailable())
+            res.destroy()
+            return
+          }
+          res.on('data', (chunk: Buffer) => {
+            size += chunk.length
+            if (size > 65536) res.destroy(unavailable())
+            else chunks.push(chunk)
+          })
+          res.on('end', () => {
+            try {
+              const data = JSON.parse(
+                new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(chunks)),
+              )
+              if (!data || typeof data !== 'object' || Array.isArray(data)) throw unavailable()
+              resolve(data)
+            } catch {
+              reject(unavailable())
+            }
+          })
+        },
+      )
+      req.on('error', reject)
+      req.end(body)
+    }).catch(() => {
+      throw unavailable()
+    })
+    return result
+  }
+
+  async function verifyPeer() {
+    const doc = await getResponse(serverKeyPath)
+    if (!verifyServerKeys(doc, destination, keyId, publicKey, Date.now())) throw unavailable()
+  }
+
+  async function signed(uri: string, content?: object) {
+    await verifyPeer()
+    const method = content ? 'PUT' : 'GET'
+    const header = authorization({ origin, destination, method, uri, content }, signer)
+    return getResponse(uri, header, content)
+  }
+  return { keyId, publicKey, verifyPeer, signed }
+}
