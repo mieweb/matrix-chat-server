@@ -12,6 +12,7 @@ import {
   call,
   setupPath,
   networkPath,
+  membershipPath,
   clientPath,
   listen,
 } from '../examples/public-lab/native/https.mjs'
@@ -31,6 +32,7 @@ test('a lab peer needs the approved certificate to bootstrap or select a role', 
   const server = await listen(config, {
     setup: () => ({ ok: true }),
     network: () => ({ ok: true }),
+    membership: (_, source) => ({ ok: source === 'meteor' }),
     client: (_, source) => Response.json({ ok: source === 'meteor' }),
   })
   t.after(() => {
@@ -42,6 +44,7 @@ test('a lab peer needs the approved certificate to bootstrap or select a role', 
   for (const [path, options] of [
     [setupPath, { method: 'PUT', body: {} }],
     [networkPath, { method: 'PUT', body: {} }],
+    [membershipPath, { method: 'PUT', body: {} }],
     [clientPath + 'sync', { method: 'GET' }],
   ]) {
     assert.deepEqual(await call(caller, 'hono', path, options), { ok: true })

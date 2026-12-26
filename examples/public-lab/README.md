@@ -41,6 +41,17 @@ The browser stays connected to the selected app. If the role writes through a di
 
 This exercise uses a disposable copy of Meteor’s room store for one incoming delivery. The original event stays on the sender and the other peer. [How recovery works](native/README.md#missing-history).
 
+## Try dynamic membership
+
+Open **Tools → Room membership** in a native workspace with all links restored. Anyone with that workspace invitation can operate the demonstration from any of the three backends. Use **Create test room** to create a separate room on Fastify. Alex invites Jordan on Hono as the observer. This room has its own message store and delivery queue within each application database. Your sample conversation stays unchanged.
+
+1. Choose **Invite Sam**. Meteor now holds a signed invitation. Sam cannot read history yet.
+2. Choose **Join as Sam**. Meteor signs the join and retrieves verified history. All three hosts must report the same membership event.
+3. Choose **Leave as Sam**, then invite and join again. Choose **Remove Sam**. Both remaining hosts must agree on the change and Meteor must deny Sam access.
+4. Use a fresh workspace to start over. The shared status panel follows the latest verified step. The same test can be run with [three browser sessions](membership-verify.mjs).
+
+The [native membership API](../../docs/dynamic-membership.md) lets applications invite users on configured partner servers. The lab restricts the exercise to test roles on its three pinned servers. No participant can supply an arbitrary destination or change an existing sample's membership.
+
 ## How the demo shares rooms
 
 All three applications run [the packed TypeScript homeserver](native/README.md) with their own keys, application sessions, history and delivery queues. The host provisions fixed room membership. Each participant writes through their owning application. For example, Sam keeps a Meteor Matrix ID even when reading through Hono. A signed Matrix transaction carries the new event from Meteor directly to Fastify and Hono. Each server independently verifies and persists it. All three peer endpoints stay on the guest's loopback network. The gateway exposes a limited set of demo operations.

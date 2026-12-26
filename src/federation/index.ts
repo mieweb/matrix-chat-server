@@ -161,7 +161,7 @@ export function federation(
       if (
         change.action === 'send_join' &&
         config.allowHistory &&
-        !config.allowHistory(change.id, origin)
+        (await config.allowHistory(change.id, origin)) !== true
       )
         throw denied()
       return shared.dynamic.route(origin, change, searchParams, content)
