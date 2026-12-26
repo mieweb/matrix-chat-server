@@ -83,6 +83,7 @@ const adapters = new WeakMap<
   {
     serverName: string
     read: (only?: string) => Promise<{ version: number; data: State }>
+    pending: () => Promise<Graph['pending']>
     commit: (data: State, expected: number, only?: string) => Promise<boolean>
   }
 >()
@@ -372,6 +373,22 @@ export function createEventStorage(base: Storage, serverName: string): EventStor
       return plan ? plan() : false
     },
   }
-  adapters.set(storage, { serverName, read, commit })
+  // On restart, check delivery queues without loading entire timelines.
+  // A pending journal still has to finish before indexes can be trusted.
+  async function pending() {
+    return consistent(async (raw, head) => {
+      if (!head) {
+        const legacy: State | undefined = raw && JSON.parse(raw.data)
+        return legacy?.rooms.flatMap((room) => room.graph?.pending ?? []) ?? []
+      }
+      const queues = await batches(head.rooms, async (ref) => {
+        const index = await load<Index>('room-index', ref)
+        check(index.id === ref.id)
+        return index.graph?.pending ?? []
+      })
+      return queues.flat()
+    })
+  }
+  adapters.set(storage, { serverName, read, commit, pending })
   return storage
 }

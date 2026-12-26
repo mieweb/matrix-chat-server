@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
-import { createMemoryStorage, createMatrixServer, federationPublicKey } from '../dist/index.js'
+import {
+  createEventStorage,
+  createMemoryStorage,
+  createMatrixServer,
+  federationPublicKey,
+} from '../dist/index.js'
 import { sharedRooms } from '../dist/federation/shared-rooms.js'
 import { outbox } from '../dist/federation/outbox.js'
 import { authorization } from '../dist/federation/signing.js'
@@ -99,6 +104,36 @@ test('pending counts one delivery across the handoff from the room to the outbox
   assert.equal(await sam.chat.federation.pending(), 0)
   await alice.queue.enqueue('device', { type: 'test' })
   assert.equal(await count(), 2)
+})
+
+test('a cold delivery scan reads the room index without loading event bodies', async () => {
+  const { alice, sam } = await pair()
+  const { serverName, storage, signer } = alice
+  const id = await alice.send(text('Coffee?'))
+  const [pdu] = await alice.pending()
+  await createEventStorage(storage, serverName).migrate()
+  const reads = []
+  const cold = createEventStorage(
+    {
+      ...storage,
+      read(key) {
+        reads.push(key)
+        return storage.read(key)
+      },
+    },
+    serverName,
+  )
+  const chat = createMatrixServer({
+    serverName,
+    storage: cold,
+    identity: { authenticate: (id) => ({ id }), isActive: () => true },
+    federation: { signer, peers: [sam.pin], rooms: true },
+  })
+  assert.equal(await chat.federation.pending(), 1)
+  await alice.queue.enqueueRoom(id, pdu)
+  assert.equal(await chat.federation.pending(), 1)
+  assert.equal(reads.filter((key) => key.includes('/room-index/')).length, 1)
+  assert.ok(!reads.some((key) => key.includes('/event/')))
 })
 
 test('after a split, room installation order cannot reorder the same destination queue', async () => {
