@@ -42,18 +42,20 @@ export function refreshDestinations(room: Room, server: string) {
   room.graph!.destinations = [...hosts]
 }
 
+// Authorization from a prior membership cannot cross a removal and rejoin.
+export function usesCurrentMembership(room: Room, pdu: Pdu) {
+  return roomState(room).some(
+    (e) => e.type === member && e.state_key === pdu.sender && pdu.auth_events.includes(e.event_id),
+  )
+}
+
 export function applyMembership(room: Room, pdu: Pdu, server: string, incoming = false) {
   requireRoom(room.graph?.dynamic)
   const before = checkLinks(room, pdu)
   requireRoom(allowedMembership(before, pdu))
   // A signed reply to an earlier invitation cannot decide a newer one.
   // A delayed self-leave also cannot cancel a subsequent rejoin.
-  const sameMembership =
-    pdu.sender !== pdu.state_key ||
-    roomState(room).some(
-      (e) =>
-        e.type === member && e.state_key === pdu.sender && pdu.auth_events.includes(e.event_id),
-    )
+  const sameMembership = pdu.sender !== pdu.state_key || usesCurrentMembership(room, pdu)
   const soft = !sameMembership || !allowedMembership(room, pdu)
   requireRoom(!soft || incoming)
   const host = userParts(pdu.state_key).server

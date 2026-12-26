@@ -280,3 +280,33 @@ test('a late answer cannot accept or decline a different invitation after a remo
   await sam.api.join(id, sam.user)
   await sam.signed(alex, ...retried, 403)
 })
+
+test('rejoining cannot revive a confirmation, message or redaction queued under a previous membership', async (t) => {
+  const { alex, sam, jordan, id, send, view, question, reply } = await conversation(t)
+  await send(alex, edit(question, 'Cover my shift?'))
+  await alex.flush(sam)
+  await alex.flush(jordan)
+  await alex.api.kick(id, alex.user, sam.user)
+  await alex.flush(jordan)
+  const stale = [
+    await send(sam, reconfirmationFor(await view(sam), [reply]), RECONFIRM),
+    await send(sam, text('Still isolated')),
+    await send(sam, { redacts: reply }, 'm.room.redaction'),
+  ]
+  // Keep Sam's queue offline through the removal and the subsequent join.
+  await alex.flush(sam)
+  await alex.api.invite(id, alex.user, sam.user)
+  await sam.api.join(id, sam.user)
+  await alex.flush(jordan)
+  for (const host of [alex, jordan]) {
+    assert.equal(await sam.flush(host), 3)
+    const room = await host.room(id)
+    for (const ref of stale) assert.equal(room.graph.softFailed?.[ref], true)
+    assert.equal((await view(host)).find((r) => r.id === reply)?.metadata.review, 'needs_review')
+  }
+  const fresh = await send(sam, text('After rejoining'))
+  for (const host of [alex, jordan]) {
+    assert.equal(await sam.flush(host), 1)
+    assert.ok((await view(host)).some((row) => row.id === fresh))
+  }
+})

@@ -58,7 +58,7 @@ This pilot implements creator-managed membership for native peers using the same
 
 ## Resolve a split
 
-Suppose Alice removes Sam on one server while Sam, still isolated, confirms a reply on another. When a server learns of the removal first, it keeps the later confirmation out of client history. Sam's confirmation cannot establish agreement on that server. A server that already accepted a message before learning of the removal keeps that earlier history. The resolved membership controls further access on every server.
+Suppose Alice removes Sam on one server while Sam, still isolated, confirms a reply on another. When a server learns of the removal first, it keeps the later confirmation out of client history. Sam's confirmation cannot establish agreement on that server. A server that already accepted a message before learning of the removal keeps that earlier history. The resolved membership controls further access on every server. After a rejoin, an old queued confirmation, message or redaction cannot use the new membership to pass authorization. The event must reference the membership in effect when the receiver admits it.
 
 For these invite-only rooms, every new event names its predecessors and the state that authorized it. The server checks that state and the current state separately. Accepting or declining an invitation requires the exact invitation the user received. A delayed answer cannot decide a newer invitation, and a delayed departure cannot undo a later rejoin.
 

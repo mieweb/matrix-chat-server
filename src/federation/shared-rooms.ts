@@ -1,5 +1,10 @@
 import { dynamicMembership } from './membership.js'
-import { applyMembership, member, refreshDestinations } from './member-events.js'
+import {
+  applyMembership,
+  member,
+  refreshDestinations,
+  usesCurrentMembership,
+} from './member-events.js'
 import { userParts } from './devices.js'
 import { createHash } from 'node:crypto'
 import type { Content, Room, RoomEvent } from '../model.js'
@@ -45,7 +50,9 @@ function checkReview(room: Room, history: RoomEvent[], event: RoomEvent, scrubbe
 
 function apply(room: Room, pdu: Pdu, event: RoomEvent, erasedBy?: Pdu) {
   const history = causalHistory(room, pdu)
-  const soft = room.graph?.dynamic && membership(room, event.sender) !== 'join'
+  const soft =
+    room.graph?.dynamic &&
+    (membership(room, event.sender) !== 'join' || !usesCurrentMembership(room, pdu))
   const removed = new Set(
     history.filter((e) => e.type === 'm.room.redaction').map((e) => e.content.redacts),
   )
