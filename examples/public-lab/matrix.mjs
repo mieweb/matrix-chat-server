@@ -5,7 +5,6 @@ import { validateArchive } from '../replay/archive.mjs'
 import { archiveEvents } from './archive.mjs'
 import { names, engines, maxSize } from './engines.mjs'
 import { workspaceSource } from './workspaces.mjs'
-import { federation } from './federated-rooms.mjs'
 
 const message = 'm.room.message'
 const visible = new Set([message, RECONFIRM, 'm.room.redaction'])
@@ -54,8 +53,10 @@ async function history(user, id, signal) {
   return events
 }
 
-async function sync(reader, id, query, signal) {
-  const filter = JSON.stringify({ room: { rooms: [id], timeline: { limit: 100 } } })
+async function sync(reader, id, query, signal, native) {
+  const filter = JSON.stringify({
+    room: { ...(!native && { rooms: [id] }), timeline: { limit: 100 } },
+  })
   const since = query.get('since')
   const timeout = Math.min(Number(query.get('timeout') || 0), 20000)
   if (!Number.isSafeInteger(timeout) || timeout < 0) return refuse(400)
@@ -72,8 +73,8 @@ async function sync(reader, id, query, signal) {
   return reply({ next_batch: result.next_batch, rooms: { join, leave, invite: {} } })
 }
 
-export function matrixLab({ engine, storage, samples, config }) {
-  const { create, open, actor, reader, hosts, serverName } = federation(config, engine, storage)
+export function matrixLab({ engine, samples, provider }) {
+  const { create, open, actor, reader, hosts, serverName, implementation } = provider
   const sessions = new Map()
   const takeWorkspace = workspaceSource(
     (archive) => create(samples, archive),
@@ -82,6 +83,13 @@ export function matrixLab({ engine, storage, samples, config }) {
   let provisioning = 0
 
   async function joined(view, id, user, signal) {
+    if (implementation === 'typescript') {
+      const { chunk } = await view.request('GET', ['rooms', id, 'members'], {
+        query: { membership: 'join' },
+        signal,
+      })
+      return chunk.some((e) => e.state_key === user.userId)
+    }
     const { joined } = await view.request('GET', ['rooms', id, 'joined_members'], { signal })
     return Object.hasOwn(joined, user.userId)
   }
@@ -118,6 +126,7 @@ export function matrixLab({ engine, storage, samples, config }) {
         engine,
         database: engines[engine],
         serverName,
+        implementation,
         transport: 'matrix',
       })
     const room = rooms.find((r) => r.id === data.roomId)
@@ -137,6 +146,9 @@ export function matrixLab({ engine, storage, samples, config }) {
         id,
         user,
         device_id,
+        // A native workspace has 1,024 durable transaction IDs. Leave room for
+        // both peers, including the other scenarios and simultaneous writes.
+        eventLimit: implementation === 'typescript' ? Math.floor(500 / rooms.length) : 500,
         expires: Math.min(room.expires, Date.now() + 3600000),
       })
       return reply({ user_id: user.userId, access_token, device_id })
@@ -162,6 +174,7 @@ export function matrixLab({ engine, storage, samples, config }) {
           engine: name,
           database: engines[name],
           serverName: hosts[name].serverName,
+          implementation,
           match: isDeepStrictEqual(baseline, records[i]),
         })),
       })
@@ -189,7 +202,8 @@ export function matrixLab({ engine, storage, samples, config }) {
     if (method === 'GET') {
       if (url.pathname === '/_matrix/client/v3/account/whoami')
         return reply({ user_id: user.userId, device_id })
-      if (url.pathname === '/_matrix/client/v3/sync') return sync(view, id, query, signal)
+      if (url.pathname === '/_matrix/client/v3/sync')
+        return sync(view, id, query, signal, implementation === 'typescript')
     }
     if (path[0] !== 'rooms' || path[1] !== id) return refuse(403)
     const [, , op, target, txn] = path
@@ -233,7 +247,7 @@ export function matrixLab({ engine, storage, samples, config }) {
     if (!body || Array.isArray(body) || typeof body !== 'object') return refuse(400)
     const events = await history(user, id, signal)
     if (
-      events.length >= 500 ||
+      events.length >= session.eventLimit ||
       Buffer.byteLength(JSON.stringify(events)) + Buffer.byteLength(JSON.stringify(body)) > maxSize
     )
       return refuse(413)
@@ -260,7 +274,7 @@ export function matrixLab({ engine, storage, samples, config }) {
           return refuse(403)
       } else if (body['m.new_content'] || rel?.rel_type) return refuse(400)
     }
-    // Synapse provides transaction deduplication and the canonical event ID.
+    // The originating homeserver provides transaction deduplication and the canonical event ID.
     path[4] = device_id + '-' + txn
     const { event_id } = await user.request('PUT', path, {
       body: op === 'redact' ? {} : body,
@@ -274,7 +288,7 @@ export function matrixLab({ engine, storage, samples, config }) {
       if (action) return await lab(action, data)
       return await client(request, new URL(request.url), request.headers.get('x-lab-id'))
     } catch (error) {
-      return refuse([400, 403, 404, 413, 429].includes(error.status) ? error.status : 503)
+      return refuse([400, 403, 404, 409, 413, 429].includes(error.status) ? error.status : 503)
     }
   }
 }
