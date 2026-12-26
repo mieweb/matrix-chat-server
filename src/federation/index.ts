@@ -85,11 +85,12 @@ export function federation(
     if (!target) throw denied()
     return target
   }
+  const { requireExistingIdentity = false } = config
   const ready = identityCheck(
     name,
     storage,
     { keyId: signer.keyId, publicKey: key },
-    config.requireExistingIdentity === undefined ? false : config.requireExistingIdentity,
+    requireExistingIdentity,
   )
 
   if (config.dynamicMembership && config.rooms !== true)
@@ -219,6 +220,7 @@ export function federation(
   }
   const enabled = config.deviceTypes?.length
   return {
+    beforeRecovery: requireExistingIdentity ? ready : undefined,
     api: {
       ready,
       verifyPeer,
@@ -227,6 +229,7 @@ export function federation(
       // Count each outstanding delivery once, including a room event that
       // has been copied into the FIFO but not yet removed from the room.
       async pending() {
+        await ready()
         const staged = await shared?.pending()
         const ids = await queuedIds(storage, name)
         for (const id of staged ?? []) ids.add(id)

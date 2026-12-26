@@ -42,7 +42,7 @@ test('offline SQLite restore checks the signer before recovering a redaction, re
       serverName,
       storage,
       identity: { authenticate: (id) => ({ id }), isActive: () => true },
-      federation: { signer, peers, requireExistingIdentity },
+      federation: { signer, peers, requireExistingIdentity, rooms: true, dynamicMembership: true },
       push: { subscribed: () => true, deliver: (notice) => deliveries.push(notice) },
     })
   const dir = mkdtempSync(join(tmpdir(), 'matrix-federation-restore-'))
@@ -104,6 +104,35 @@ test('offline SQLite restore checks the signer before recovering a redaction, re
   const journal = await restored.read(head)
   const { pending, notices } = JSON.parse(journal.data)
   assert.ok(pending.length && notices[0].pending)
+  // A queue inspection, invite list or client read can otherwise help a
+  // crashed writer before the restored identity has been checked.
+  let writes = 0
+  const unbound = start(
+    createEventStorage(
+      {
+        read: (key) =>
+          key === serverName + '/federation/identity'
+            ? Promise.resolve(undefined)
+            : restored.read(key),
+        compareAndSwap(...args) {
+          writes++
+          return restored.compareAndSwap(...args)
+        },
+      },
+      serverName,
+    ),
+    true,
+  )
+  await assert.rejects(unbound.federation.pending(), /identity mismatch/)
+  await assert.rejects(
+    unbound.federation.rooms.membership.invites(sam.user_id),
+    /identity mismatch/,
+  )
+  await assert.rejects(unbound.deliverPending(), /identity mismatch/)
+  await request(unbound, sam, 'sync', undefined, 500)
+  assert.equal(writes, 0)
+  assert.deepEqual(await restored.read(head), journal)
+
   await verifyFederationRestore({ serverName, storage, signer, expected })
   assert.deepEqual(await restored.read(head), journal)
   assert.equal((await storage.recover()).events, events.length + 1)

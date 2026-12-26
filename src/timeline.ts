@@ -190,7 +190,16 @@ export function timeline<S>(
 ) {
   const { serverName, identity, storage } = options
   const inbox = native?.devices
-  const { read, commit } = roomStore(serverName, storage)
+  const { read: readRooms, commit } = roomStore(serverName, storage)
+  // Even a read can finalize a journal. Enforce strict restore policy
+  // before sync, client transactions and background notice delivery.
+  const beforeRecovery = native?.beforeRecovery
+  const read = beforeRecovery
+    ? async (only?: string) => {
+        await beforeRecovery()
+        return readRooms(only)
+      }
+    : readRooms
   const route = async (request: Request, url: URL) => {
     const { method, headers, signal } = request
     const path = segments(url.pathname)
