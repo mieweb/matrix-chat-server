@@ -1,0 +1,11 @@
+PR #23, isolated checkout at 8ba0689b9ec5684f0569a87119b1f250df6c0e78
+Node v24.18.0, npm run check
+ℹ tests 123
+ℹ pass 116
+ℹ fail 0
+ℹ skipped 7
+Optional database cases run separately in the packed suite.
+
+Three Chromium sessions, local TypeScript apps and independent memory stores
+Fastify created the test room. Meteor joined, left, rejoined and reported revoked access. Hono saw each membership change.
+The sample chat remained unchanged on all three servers. No browser or HTTP errors.

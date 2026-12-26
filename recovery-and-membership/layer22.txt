@@ -1,0 +1,13 @@
+PR #22, isolated checkout at a45ffe9ab9504f5633b94e7a52772f0083afb869
+Node v24.18.0, npm run check
+ℹ tests 119
+ℹ pass 112
+ℹ fail 0
+ℹ skipped 7
+Optional database cases run separately in the packed suite.
+
+Three Chromium sessions, local TypeScript apps and independent memory stores
+Meteor accepted a local reconfirmation and reply while Fastify and Hono exchanged an edit and reply.
+All three histories matched. Both stale replies needed review, the post-edit reply stayed current and one new confirmation reached every host.
+Meteor recovered one missing edit with empty queues. Its older confirmations required review. A second check added no events.
+All three queues drained. No browser or HTTP errors.
