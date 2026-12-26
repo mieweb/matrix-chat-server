@@ -1,3 +1,4 @@
+import { identityCheck } from './restore.js'
 import { requestLimits, type FederationLimits } from './limits.js'
 import { membershipPath } from './membership.js'
 import { historyPath } from './history.js'
@@ -18,6 +19,8 @@ const fields = ['displayname', 'avatar_url', 'm.tz'] as const
 type Profile = Partial<Record<(typeof fields)[number], string>>
 export interface FederationOptions {
   signer: Signer
+  /** Reject a missing public binding after initial provisioning. */
+  requireExistingIdentity?: boolean
   peers: readonly Peer[]
   /** Local request budgets and an optional cross-worker admission check. */
   limits?: FederationLimits
@@ -82,16 +85,12 @@ export function federation(
     if (!target) throw denied()
     return target
   }
-  // Never place private key material in the room store. Refuse a new
-  // signing identity after a restore unless rotation was explicitly handled.
-  const binding = name + '/federation/identity'
-  const expected = JSON.stringify({ keyId: signer.keyId, publicKey: key })
-  async function ready() {
-    const row = await storage.read(binding)
-    if (!row && (await storage.compareAndSwap(binding, 0, expected))) return
-    if ((row ?? (await storage.read(binding)))?.data !== expected)
-      throw new Error('Federation signing identity mismatch')
-  }
+  const ready = identityCheck(
+    name,
+    storage,
+    { keyId: signer.keyId, publicKey: key },
+    config.requireExistingIdentity === undefined ? false : config.requireExistingIdentity,
+  )
 
   if (config.dynamicMembership && config.rooms !== true)
     throw new Error('Dynamic membership requires room federation')

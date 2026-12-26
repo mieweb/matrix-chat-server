@@ -38,15 +38,17 @@ The final command should report three inactive services and a nonzero exit code.
 
 Hono uses SQLite write-ahead logging with full synchronization on the guest. Back it up using SQLite’s online backup API or a consistent stopped snapshot including the WAL. A copy of the main file alone can omit committed events.
 
+After the first successful startup, the root-owned `/etc/superchat-native/identity-bound` marker requires existing database bindings. An upgrade verifies the pin receipt and refuses a missing or mismatched identity. Follow the [offline restore checks](../../../docs/federation-security.md#verify-a-restored-installation) before restarting after a restore.
+
 Keep a secure backup of `/etc/superchat-native` and the pin receipt `/opt/superchat-matrix/native-pins.sha256` with the application databases. The loopback certificates expire after 365 days. Schedule coordinated renewal of the certificates and a restart of both application services before expiration. Preserve the signing keys and public pins. A damaged or missing configuration requires restoration from backup.
 
-For an explicit rollback, run `bash activate.sh rollback` in the active release directory. The earlier release and its stores remain on disk. A rollback resumes the earlier room histories. Native activity and events on an old Synapse invitation have separate server identities. To continue a previous scenario in the new lab, export it before cutover and import it into a new native workspace. The replay issues new links, event IDs and timestamps. It cannot preserve the original event signatures.
+For an explicit rollback, run `bash activate.sh rollback` in the active release directory. The earlier release and its stores remain on disk. Check [format compatibility](#event-storage-upgrades) before switching. A rollback resumes the earlier room histories only for compatible workspaces. Native activity and events on an old Synapse invitation have separate server identities. To continue a previous scenario in the new lab, export it before cutover and import it into a new native workspace. The replay issues new links, event IDs and timestamps. It cannot preserve the original event signatures.
 
 ## Startup with existing workspaces
 
 Each application checks for pending deliveries in two workspaces at a time. Idle workspaces skip the two destination workers. A failed read still starts recovery, and a second attempt after 31 seconds covers transactions leased by the previous process. New messages schedule delivery independently of the startup scan.
 
-The Fastify preview uses a six-connection application pool. For the string IDs in its dedicated ChimeraDB collection, it uses a singleton `$in` filter and verifies the returned ID. This reduces JSON comparisons on ChimeraDB 0.1.0. It still scans the collection. Writes keep their original version checks. This tuning does not replace the planned per-event storage or a retention policy for expired workspaces.
+The Fastify preview uses a six-connection application pool. For the string IDs in its dedicated ChimeraDB collection, it uses a singleton `$in` filter and verifies the returned ID. This reduces JSON comparisons on ChimeraDB 0.1.0. It still scans the collection. Writes keep their original version checks. Per-event records increase the number of rows. Monitor restart time and establish a retention policy for expired workspaces.
 
 ## Event storage upgrades
 

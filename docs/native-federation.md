@@ -62,6 +62,7 @@ const chat = await mountChat(app, {
       {
         serverName: 'two.example.test',
         baseUrl: 'https://two.example.test:8448',
+        address: '10.20.0.12',
         keyId: 'ed25519:two',
         publicKey: trustedPartnerKey,
       },
@@ -72,9 +73,9 @@ const chat = await mountChat(app, {
 })
 ```
 
-Reverse the names and keys on the other host. Use a PEM `ca` on the peer configuration for a private certificate authority. The HTTPS origin defaults to the explicit server name with the HTTPS scheme. No SRV or delegated discovery runs. Limit outbound access to the configured partners. Terminate TLS at the app or a trusted proxy preserving the exact path, encoded query and Matrix authorization header.
+Reverse the names and keys on the other host. For a private endpoint, set `address` to the approved IP. The [network policy](network-policy.md) applies to both key lookups and signed requests. Use a PEM `ca` on the peer configuration for a private certificate authority. The HTTPS origin defaults to the explicit server name with the HTTPS scheme. No SRV or delegated discovery runs. Limit outbound access to the configured partners. Terminate TLS at the app or a trusted proxy preserving the exact path, encoded query and Matrix authorization header.
 
-Fastify checks the host signing identity at startup. The first use binds the public key and ID under `<serverName>/federation/identity`. A different signing key with the same binding fails closed. Back up the database and private key separately. A missing binding looks like a first installation, so check both backups before starting a restored server. Production rotation, recovery from a missing binding and historical key distribution still need review. Standalone Fetch hosts should await `chat.federation.ready()` before serving traffic.
+Fastify checks the host signing identity at startup. The first use binds the public key and ID under `<serverName>/federation/identity`. A different signing key with the same binding fails closed. Back up the database and private key separately. After initial enrollment, set `federation.requireExistingIdentity: true` to reject a missing binding. Follow the [offline restore procedure](federation-security.md#verify-a-restored-installation) before restarting. Standalone Fetch hosts should await `chat.federation.ready()` before serving traffic.
 
 ## Share a room between two applications
 
@@ -162,7 +163,7 @@ The server signs [Matrix requests](https://spec.matrix.org/v1.20/server-server-a
 
 - The sender retains up to 100 pending transactions and 1,024 transaction IDs per originating server. Each wire body is limited to 64 KiB. Each flush handles up to 50 items for one destination. An abandoned lease can be retried after 30 seconds. Network retries preserve the transaction, message ID and timestamp.
 - The receiver records up to 1,024 transactions in an 8 MiB inbox shared by approved peers. Acknowledgement removes pending content and retains deduplication records. Unknown, expired and retired targets consume a receipt without disclosing account status. Each sync returns up to 100 messages for its device.
-- When full, the pilot refuses new writes. A rejected send blocks later transactions for the same destination. Inspect the peer, network and policy before retrying. A withdrawn type remains blocked. Never delete receipts or silently advance a failed transaction. Use disposable synthetic stores until retention, transport quotas and operator recovery are implemented.
+- When full, the pilot refuses new writes. A rejected send blocks later transactions for the same destination. Inspect the peer, network and policy before retrying. A withdrawn type remains blocked. Never delete receipts or silently advance a failed transaction. Use disposable synthetic stores until operators have reviewed [request budgets, retention and recovery](federation-security.md) for the deployment.
 - Omitting `federation` or setting it to `false` leaves keys and federation routes unmounted. No existing room changes its `m.federate: false` policy. Device delivery requires a fresh session indexed with device messaging enabled.
 
 ## Optional Synapse interoperability test

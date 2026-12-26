@@ -2,6 +2,8 @@
 
 This review covers signed traffic between configured partners in the invite-only v11 pilot. The three public demos run on one guest with a shared service account. They exercise separate signing identities and stores within one administrative trust boundary. Anyone holding a workspace link can play any role. Use fictional conversations only. Keep the private federation listeners and setup routes unreachable through the public gateway.
 
+The allowlist for this deployment is `hono.native.test:19441`, `fastify.native.test:19442` and `meteor.native.test:19443`. Each peer uses its own TLS certificate at the pinned loopback address `127.0.0.1`. The lab looks up a workspace to route an incoming transaction before the package authenticates it. Restrict that listener to the guest.
+
 ## What the library enforces
 
 | Boundary                   | Decision and verification                                                                                                                                                                                                                                                                                                                                                                    |
@@ -37,6 +39,22 @@ Budget state resets on restart. Separate workers, server instances and lab works
 2. **Restore offline.** Follow the [backup checklist](operations.md). Stop all writers and delivery workers. Include the event records, commit metadata, sync cursors, room graph, outbox, receipts, sessions, revocations and host identity mappings in one consistent recovery point. Restore keys separately. Check the stored binding and signer against the independent pin with `verifyFederationRestore` before any first-use binding can be created. Run event storage recovery before allowing traffic. Reconcile later revocations, redactions, subscription changes and deliveries before reopening. If any prerequisite is missing, keep the installation offline.
 3. **Renew or retire.** Renew the TLS certificate before expiry and retest the configured endpoints. Preserve the Matrix signing key during routine TLS renewal. In-place signing-key rotation with historical key lookup is unsupported. Do not overwrite a binding or accept a replacement pin from the network. For a planned signing identity change, stage a separate server identity, exchange fresh pins independently and test new rooms before cutting over. Preserve any required old verification records under the retention policy. On suspected compromise, isolate the affected identity, suspend partner traffic, revoke affected sessions and review queued transactions and backups with the partner before resuming.
 4. **Account for every copy.** Room history can include original wording, membership, authors and timestamps. The host must establish retention and erasure procedures for event rows, recovery records, notices, logs, replicas, exports, backups and partner copies. A redaction changes what clients can read. It cannot recall delivered copies. The lab's 24-hour link expiry does not purge storage. Never remove individual rows from a live event graph or restore an erased event from a stale backup.
+
+## Verify a restored installation
+
+Use the original server name and an independent copy of its approved public key ID and value. At enrollment, record `{ keyId: signer.keyId, publicKey: federationPublicKey(signer) }` in a separate trusted location. Never derive the expected value from the restored key during the check.
+
+```ts
+import { createEventStorage, verifyFederationRestore } from '@mieweb/matrix-chat-server'
+
+const storage = createEventStorage(restoredDatabase, serverName)
+await verifyFederationRestore({ serverName, storage, signer, expected: approvedPin })
+const inventory = await storage.recover()
+```
+
+The first call checks the stored public binding and signs a fresh local challenge. It neither creates a missing identity nor contacts another server. Recovery can finish a pending write. Compare the returned inventory and known transaction IDs with the backup manifest, including any expected rooms, before starting the service. A matching signing key alone cannot prove that a backup is complete or current. Set `federation.requireExistingIdentity: true` on subsequent starts and await `chat.federation.ready()` before opening a Fetch listener. The lab records successful enrollment outside its databases. On upgrades it checks the pin receipt and requires existing database bindings.
+
+Run `npm run build && node --test test/federation-{restore,recovery}.test.mjs` in Bash for the negative cases and the isolated SQLite backup drill.
 
 ## Review before allowing real data
 
