@@ -150,3 +150,7 @@ The server signs [Matrix requests](https://spec.matrix.org/v1.20/server-server-a
 After building the package, run `bash test/interop/synapse.sh` separately. The [fixture](../test/interop/synapse.mjs) runs one reference Synapse in an isolated Docker container with application services disabled. The native Fastify instance uses memory storage for this comparison. Each side verifies signed profile requests and receives a targeted message through sync. This test exercises a different implementation of the protocol. The native two-host test above establishes ChimeraDB persistence independently.
 
 The [room fixture](../test/interop/room.mjs) also has Synapse create a private version 11 room. It handles a signed invitation and calls `make_join` and `send_join` **only in the isolated test**. The package verifies the resulting state. The two peers then send messages, replies, edits, confirmations and redactions in both directions. Tests read the events through both client APIs, compare IDs, senders, timestamps and content, and apply the same SuperChat projection to each authorized history. The SDK test shows that a standard reply without revision metadata retains unknown context after an edit.
+
+## Three application hosts
+
+The [native lab](../examples/public-lab/native/README.md) runs this package inside Hono, Fastify and Meteor. Each application talks directly to both peers and retains its own database. Run `sh test/with-document-dbs.sh --native-three` with the sample library and Meteor available to verify convergence with an offline peer.
