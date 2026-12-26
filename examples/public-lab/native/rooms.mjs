@@ -236,11 +236,17 @@ export async function nativeRooms(config, engine, storage) {
       const invites = participants(scope, info).filter((id) => id !== local.userId)
       let state = await api.create(local.userId, invites)
       const room = { id: state[0].room_id, ...info }
-      const coordinate = (name, action) => {
+      const coordinate = async (name, action) => {
         const body = { scope, room, state, action }
-        return name === engine
-          ? setup(body)
-          : call(config, name, setupPath, { method: 'PUT', body })
+        try {
+          return await (name === engine
+            ? setup(body)
+            : call(config, name, setupPath, { method: 'PUT', body }))
+        } catch (error) {
+          // Never log room links, database errors, chat contents or credentials.
+          console.warn('Sample setup failed', engine, name, action, index, error.status ?? 503)
+          throw error
+        }
       }
       for (const name of names) state = (await coordinate(name, 'join')).state
       await Promise.all(names.map((n) => coordinate(n, 'install')))
@@ -249,10 +255,11 @@ export async function nativeRooms(config, engine, storage) {
       return room
     }
     const rooms = []
-    for (let i = 0; i < spaces.length; i += 2) {
-      rooms.push(
-        ...(await Promise.all(spaces.slice(i, i + 2).map((sample, j) => provision(sample, i + j)))),
-      )
+    // All the sample rooms share one workspace document per app. Finish
+    // installing and replaying a room before competing for that same row
+    // with the next install. The three independent hosts still install in parallel.
+    for (const [index, sample] of spaces.entries()) {
+      rooms.push(await provision(sample, index))
     }
     return { space, rooms }
   }
