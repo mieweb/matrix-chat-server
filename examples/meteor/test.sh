@@ -50,3 +50,8 @@ export ROOT_URL="http://127.0.0.1:$port"
 meteor run --once --no-release-check --port "127.0.0.1:$port" --app-port 127.0.0.1: &
 pid=$!
 node tests/smoke.mjs "$pid"
+# The isolation runner uses an extra pipe so no credentials or logs cross it.
+if [ "${MATRIX_TEST_HOLD:-}" = 1 ]; then
+  printf '%s\n' "$port" >&3
+  read -r stop <&3
+fi

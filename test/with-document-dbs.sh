@@ -28,9 +28,15 @@ uri() {
     "$MONGO_INITDB_ROOT_PASSWORD" "$(docker port "$1" 27017/tcp)"
 }
 
-MONGO_INITDB_ROOT_PASSWORD=$(random)
-mongo=$(start -e MONGO_INITDB_ROOT_USERNAME=root mongo:8)
-MATRIX_MONGO_URI=$(uri "$mongo")
+case "${1:-}" in
+  --hosts) MATRIX_MONGO_URI= ;; # Meteor starts its own disposable MongoDB.
+  '')
+    MONGO_INITDB_ROOT_PASSWORD=$(random)
+    mongo=$(start -e MONGO_INITDB_ROOT_USERNAME=root mongo:8)
+    MATRIX_MONGO_URI=$(uri "$mongo")
+    ;;
+  *) echo 'Usage: sh test/with-document-dbs.sh [--hosts]' >&2; exit 2 ;;
+esac
 MONGO_INITDB_ROOT_PASSWORD=$(random)
 MARIADB_ROOT_PASSWORD=$(random)
 chimera=$(start -e MARIADB_ROOT_PASSWORD ghcr.io/mieweb/chimeradb:0.1.0-11.8)
@@ -42,6 +48,7 @@ node --input-type=module <<'NODE'
 import { setTimeout as delay } from 'node:timers/promises'
 import { MongoClient } from 'mongodb'
 for (const name of ['MATRIX_MONGO_URI', 'MATRIX_CHIMERA_URI']) {
+  if (!process.env[name]) continue
   // The listener can accept sockets before the initial account is ready.
   const deadline = Date.now() + 90_000
   for (;;) {
@@ -58,6 +65,10 @@ for (const name of ['MATRIX_MONGO_URI', 'MATRIX_CHIMERA_URI']) {
   }
 }
 NODE
+if [ "${1:-}" = --hosts ]; then
+  node --test test/host-isolation.mjs
+  exit 0
+fi
 # Separate suites share ChimeraDB's oplog clock. Keep deliberate races inside
 # each test while preventing fixture cleanup from racing an unrelated suite.
 node --test --test-concurrency=1 test/*.test.mjs

@@ -46,6 +46,21 @@ All use one server package. The optional Fastify peer is only needed by Fastify 
 
 The [SuperChat example](../examples/superchat/README.md) uses two Chromium contexts and [Matrix JS SDK 45.4.0](client-interop.md). The SDK’s continuous sync loop exchanged text with the panel, resumed after a missed event and used the host’s HTTPS discovery document with an explicit origin check. Strict automatic discovery rejects the empty version list. Element and interoperability between homeservers remain unverified.
 
+## Prove that local rooms survive another host shutting down
+
+From the package root with Node 24, Docker and the Meteor CLI available, run
+
+```sh
+npm ci
+sh test/with-document-dbs.sh --hosts
+```
+
+This opt-in check packs the server once and prints its SHA-256 digest. Each example installs that same tarball in a separate temporary directory. The Meteor test verifies an Accounts login, a room write and a MongoDB history read, then waits on a private pipe. With Meteor still running, Fastify with ChimeraDB and Hono with SQLite each create and read a room.
+
+The test shuts down Meteor and requires its HTTP listener to refuse connections. Both remaining hosts must reread their original message by event ID, create and read a second room, and list exactly their own two rooms. Hono uses its in-process request API. All listeners bind to loopback and all databases are disposable. The first run may download npm, Docker and Meteor dependencies.
+
+For a serverless host, use durable storage with atomic writes across instances. Keep the sync timeout below the function deadline and resume from the saved cursor. If review notifications are enabled, schedule the host’s `deliverPending()` worker independently of incoming requests and deduplicate deliveries by their stable IDs. See [Hono hosting](hono.md) and [operations](operations.md).
+
 ## Release limits
 
 | Area             | Pilot behavior                                                                                                                                                                                                   |
