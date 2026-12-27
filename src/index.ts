@@ -1,3 +1,8 @@
+import { federation as nativeFederation, type FederationOptions } from './federation/index.js'
+export type { FederationOptions } from './federation/index.js'
+export type { Peer as FederationPeer } from './federation/transport.js'
+export { publicKey as federationPublicKey } from './federation/signing.js'
+import { assertServerName } from './server-name.js'
 import type { PushHook } from './notifications.js'
 export type { PushHook, ReviewNotice } from './notifications.js'
 export type { RoomEvent, Content } from './model.js'
@@ -15,7 +20,7 @@ export interface Options<Session> {
   serverName: string
   identity: Identity<Session>
   storage: Storage
-  federation?: false
+  federation?: false | FederationOptions
   push?: PushHook
 }
 
@@ -23,20 +28,14 @@ const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'cache-control': 'no-store' } })
 export function createMatrixServer<Session>(options: Options<Session>) {
   const { serverName, identity, storage } = options
-  if (options.federation !== false && options.federation !== undefined)
-    throw new Error('Federation is unavailable')
-  const [host, port, ...extra] = serverName.split(':')
-  if (
-    !host ||
-    host.length > 253 ||
-    extra.length ||
-    host.split('.').some((part) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part)) ||
-    (port !== undefined && (!/^[1-9]\d{0,4}$/.test(port) || +port > 65535))
-  )
-    throw new Error('Invalid server name')
-  const auth = sessions(serverName, identity, storage)
-
-  const rooms = timeline(options, auth.resolve)
+  assertServerName(serverName)
+  const config = options.federation
+  const auth = sessions(serverName, identity, storage, !!(config && config.deviceTypes?.length))
+  const federation =
+    config === false || config === undefined
+      ? undefined
+      : nativeFederation(serverName, storage, auth, config)
+  const rooms = timeline(options, auth.resolve, federation?.devices)
   async function handle(request: Request): Promise<Response> {
     try {
       const url = new URL(request.url)
@@ -55,6 +54,11 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       if (request.method === 'GET' && pathname === '/_matrix/client/v3/account/whoami')
         return json(await auth.resolve(request.headers))
       if (pathname.startsWith('/_matrix/client/v3/')) return json(await rooms.route(request, url))
+      if (
+        federation &&
+        (pathname.startsWith('/_matrix/key/') || pathname.startsWith('/_matrix/federation/'))
+      )
+        return json(await federation.route(request, url))
       throw new MatrixError(404, 'M_UNRECOGNIZED', 'Unknown endpoint')
     } catch (error) {
       if (error instanceof MatrixError)
@@ -67,7 +71,8 @@ export function createMatrixServer<Session>(options: Options<Session>) {
     deliverPending: rooms.deliverPending,
     revokeUser: auth.revokeUser,
     exchange: auth.exchange,
-    fastify: () => plugin(handle),
+    federation: federation?.api,
+    fastify: () => plugin(handle, federation?.api.ready),
   }
 }
 export { createDocumentStorage, type StorageDocument, type DocumentCollection } from './document.js'

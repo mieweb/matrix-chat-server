@@ -2,7 +2,9 @@
 
 Run a local Matrix client API on an application's existing HTTP listener. The host owns accounts and the call that exchanges an authenticated session for a device token. The package is an unpublished TypeScript pilot. Use synthetic accounts and conversations only.
 
-For local rooms, `createMatrixServer` uses the host's storage and leaves federation disabled. For federated rooms, the [public lab](examples/public-lab/README.md) uses `@mieweb/matrix-chat-server/application-service` to act as synthetic users on three separately installed Synapse homeservers. Synapse handles the Matrix server-to-server protocol.
+**[Native TypeScript federation](docs/native-federation.md)** is available as an opt-in Fastify and ChimeraDB pilot. Two installations can verify signed keys, query public profiles and deliver messages to individual devices. Run `sh test/with-document-dbs.sh --native` after `npm ci`. The native server uses Node built-ins and the application's existing storage, without a separate homeserver process.
+
+Rooms created by `createMatrixServer` remain local. The [public demonstration from #16](examples/public-lab/README.md) still uses three Synapse homeservers for shared room history. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks the native room implementation.
 
 ## Run the Fastify example
 
