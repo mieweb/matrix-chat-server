@@ -58,4 +58,4 @@ for (const name of ['MATRIX_MONGO_URI', 'MATRIX_CHIMERA_URI']) {
   }
 }
 NODE
-node --test test/storage-adapters.test.mjs test/sync.test.mjs
+node --test test/storage-adapters.test.mjs test/sync.test.mjs test/recovery.test.mjs
