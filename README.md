@@ -48,7 +48,7 @@ Import the browser-safe helpers from `@mieweb/matrix-chat-server/revisions`. Cap
 
 ## Check an independent Matrix client
 
-Use Node 24.5 or later and OpenSSL 3 for the [HTTPS interoperability test](docs/client-interop.md). The unmodified Matrix JavaScript SDK can exchange messages and resume a device with its saved cursor. Strict discovery, background sync with the full SDK and Element remain outside the demonstrated scope.
+Use Node 24.5 or later and OpenSSL 3 for the [HTTPS interoperability test](docs/client-interop.md). The unmodified Matrix JavaScript SDK can join local rooms, exchange text with SuperChat during continuous sync and resume a device from a saved cursor. The host must be configured explicitly. The SDK’s strict automatic discovery rejects the empty version list. Element remains unverified.
 
 ## Mount on Hono
 

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { RECONFIRM, validReconfirmation } from './revisions.js'
 import { recordNotices, delivery, type NoticeRow } from './notifications.js'
 import { setTimeout as delay } from 'node:timers/promises'
+import { filters } from './filters.js'
+import { clientSetup } from './client-setup.js'
 import { MatrixError } from './errors.js'
 import { handleRoom, membership, roomState } from './rooms.js'
 import { payload } from './request.js'
@@ -45,6 +47,7 @@ async function sync(
   userId: string,
   allowed: Allowed,
   query: URLSearchParams,
+  limit: number,
 ) {
   const since = query.get('since')
   const cursor = since?.match(/^s(\d+)(?:\.([A-Za-z0-9_-]{43}))?$/)
@@ -86,12 +89,15 @@ async function sync(
       }
     }
     if (status === 'leave' && changes(member) && since !== null)
-      leave[room.id] = { timeline: { events: [member], limited: false } }
+      leave[room.id] =
+        limit === 0
+          ? { state: { events: [member] }, timeline: { events: [], limited: true } }
+          : { timeline: { events: [member], limited: false } }
     if (status !== 'join') continue
     const full = changes(member) || query.get('full_state') === 'true'
     const events = full ? room.events : room.events.filter(changes)
     if (!full && !events.length) continue
-    const visible = events.slice(-100)
+    const visible = events.slice(Math.max(0, events.length - limit))
     const start = room.events.length - visible.length
     join[room.id] = {
       timeline: {
@@ -146,6 +152,7 @@ export function timeline<S>(options: Options<S>, resolve: Resolve) {
     const timeout = watching ? Number(query.get('timeout') ?? 0) : 0
     if (!Number.isSafeInteger(timeout) || timeout < 0) throw bad()
     const deadline = Date.now() + Math.min(timeout, 30_000)
+    let limit: number | undefined
     let conflicts = 0
     for (;;) {
       const { user_id: userId, device_id: deviceId } = await resolve(headers)
@@ -153,9 +160,14 @@ export function timeline<S>(options: Options<S>, resolve: Resolve) {
       const allowed: Allowed = async (method, path) =>
         identity.authorize ? identity.authorize(actor, { method, path: [...path] }) : true
       if (!(await allowed(method, path))) throw denied()
+      const setup = clientSetup(method, path)
+      if (setup) return setup
+      if (path[0] === 'user' && path[2] === 'filter')
+        return filters(storage, serverName, userId).route(method, path, body)
       const { data, version } = await read()
       if (watching) {
-        const { body: result, changed } = await sync(data, version, userId, allowed, query)
+        limit ??= await filters(storage, serverName, userId).limit(query)
+        const { body: result, changed } = await sync(data, version, userId, allowed, query, limit)
         if (!query.has('since') || changed || Date.now() >= deadline) {
           await resolve(headers)
           return result

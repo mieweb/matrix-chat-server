@@ -24,7 +24,8 @@ production release approval. See [compatibility](compatibility.md) and the
 Preserve every key, version and value. The `/rooms` record includes all rooms,
 events, transaction IDs, sync positions and review deliveries. The `/session/`
 and `/account/` records include device sessions, revocation generations and
-retired IDs. A chat replay cannot restore this state.
+retired IDs. Keep the `/filter/` records so returning devices can reuse saved
+timeline limits. A chat replay cannot restore this state.
 
 - **SQLite** — With a fresh destination path, call
   `await backup(db, snapshotPath)` using `backup` from `node:sqlite`. Wait for
