@@ -30,3 +30,84 @@ test('host errors keep account and driver details private', async () => {
   assert.equal(res.status, 500)
   assert.doesNotMatch(await res.text(), /private host/)
 })
+
+const call = (chat, token, op = 'account/whoami', body) =>
+  chat.handle(
+    new Request('https://local/_matrix/client/v3/' + op, {
+      method: body ? 'POST' : 'GET',
+      headers: token ? { authorization: 'Bearer ' + token } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+  )
+
+test('disabling, revoking and retiring a local account across workers', async () => {
+  let active = true
+  const config = options()
+  config.identity.isActive = () => active
+  const a = createMatrixServer(config)
+  const b = createMatrixServer(config)
+  const other = createMatrixServer({ ...config, serverName: 'clinic.example.org' })
+  const first = await a.exchange('123')
+  assert.equal(first.user_id, '@123:hospital.example.org')
+  assert.equal((await other.exchange('123')).user_id, '@123:clinic.example.org')
+  assert.equal((await call(other, first.access_token)).status, 401)
+  assert.equal((await call(b, first.access_token)).status, 200)
+  active = false
+  assert.equal((await call(a, first.access_token)).status, 401)
+  await b.revokeUser('123')
+  active = true
+  assert.equal((await call(a, first.access_token)).status, 401)
+  const second = await b.exchange('123')
+  await a.revokeUser('123', { retire: true })
+  await b.revokeUser('123')
+  await assert.rejects(a.exchange('123'))
+  assert.equal((await call(b, second.access_token)).status, 401)
+})
+
+test('one-use host login tickets bind stable identities and logout affects only one device', async () => {
+  const config = options()
+  const sessions = new Map([
+    ['ticket1', { id: 'sam', name: 'First' }],
+    ['ticket2', { id: 'sam', name: 'Renamed' }],
+  ])
+  config.identity.consumeLoginToken = (ticket) => {
+    const user = sessions.get(ticket)
+    sessions.delete(ticket)
+    return user ?? null
+  }
+  config.identity.authenticate = (session) => ({ id: session.id })
+  const chat = createMatrixServer(config)
+  const login = (token) =>
+    call(chat, null, 'login', { type: 'm.login.token', token, user: 'admin', device_id: 'spoof' })
+  const a = await (await login('ticket1')).json()
+  assert.equal((await login('ticket1')).status, 403)
+  const b = await (await login('ticket2')).json()
+  assert.equal(a.user_id, '@sam:hospital.example.org')
+  assert.equal(a.user_id, b.user_id)
+  assert.notEqual(a.device_id, b.device_id)
+  assert.notEqual(a.device_id, 'spoof')
+  assert.equal((await call(chat, a.access_token, 'logout', {})).status, 200)
+  assert.equal((await call(chat, a.access_token)).status, 401)
+  assert.equal((await call(chat, b.access_token)).status, 200)
+})
+
+test('expired credentials fail without storing the bearer token in plaintext', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 123456789 })
+  const config = options()
+  const rows = []
+  const store = config.storage
+  const chat = createMatrixServer({
+    ...config,
+    storage: {
+      ...store,
+      compareAndSwap(...args) {
+        rows.push(args)
+        return store.compareAndSwap(...args)
+      },
+    },
+  })
+  const device = await chat.exchange('123')
+  assert.ok(!JSON.stringify(rows).includes(device.access_token))
+  t.mock.timers.tick(device.expires_in_ms)
+  assert.equal((await call(chat, device.access_token)).status, 401)
+})

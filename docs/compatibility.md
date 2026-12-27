@@ -6,7 +6,8 @@ The design targets the [Matrix v1.20 client API](https://spec.matrix.org/v1.20/c
 | -------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------- |
 | GET /\_matrix/client/versions          | Partial discovery, empty versions                                  | Packed Fastify fixture                                              |
 | GET /\_matrix/client/v3/account/whoami | Verified with a host-issued token, missing token and invalid token | Packed Fastify fixture                                              |
-| Login, logout, rooms, history and sync | Planned                                                            | Pending                                                             |
+| GET, POST login and POST logout        | Optional one-use host ticket, one device per login                 | Identity tests                                                      |
+| Rooms, history and sync                | Planned                                                            | Pending                                                             |
 | Server-server API                      | Disabled                                                           | No listener, outbound connection or federation route in the fixture |
 
 Run `npm ci` and `npm run check`. The [package test](../test/pack.test.mjs) installs an npm tarball and Fastify in an isolated temporary directory. The application retains its original health route.
