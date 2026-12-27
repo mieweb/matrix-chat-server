@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { sourceRevision } from '../cli/help.mjs'
 
 const { version, engines, devDependencies } = JSON.parse(readFileSync('package.json'))
 const stage = mkdtempSync(join(tmpdir(), 'matrix-chat-pack-'))
@@ -12,6 +13,7 @@ try {
     name: 'matrix-chat',
     version,
     engines,
+    gitHead: sourceRevision(),
     private: true,
     type: 'module',
     license: 'UNLICENSED',
@@ -19,6 +21,7 @@ try {
     bundledDependencies: ['openid-client'],
     bin: { 'matrix-chat': 'cli/matrix-chat.mjs' },
   }
+  for (const path of globSync('docs/*.md')) cpSync(path, join(stage, path))
   writeFileSync(join(stage, 'package.json'), JSON.stringify(manifest, null, 2))
   // The CLI must install without registry access. Stage the locked OIDC
   // dependency and its runtime dependencies, including their license files.

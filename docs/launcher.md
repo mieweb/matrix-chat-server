@@ -11,6 +11,40 @@ npm run chat -- --anon --room engineering
 
 The browser opens on this computer. Pick a display name. Open the printed URL in a second browser profile to join as another person. Send a question and two replies, then edit the question. Inspect **Edited** for the original version and timestamps. The reply author can reconfirm one reply or both. Reopen the same URL after a restart to check that the history and decisions survived.
 
+## Command reference
+
+`matrix-chat --help` displays this reference. Run `matrix-chat --help federation`
+to read [how pairing works and who can read the messages](launcher-pairing.md)
+from the installed package, even when offline.
+
+```text
+matrix-chat (--anon | --oidc ISSUER --client-id ID) [options]
+
+Start a SQLite-backed SuperChat room on 127.0.0.1. Press Ctrl+C to stop.
+  --room NAME          Choose a room (default general)
+  --port PORT          Use port 8787 by default, or 0 for an available port
+  --data-dir PATH      Keep a profile here (default ~/.matrix-chat)
+  --temporary          Erase a separate profile on normal exit
+  --no-open            Print the URL without opening a browser
+
+Invite a browser or pair two independent installations
+  --lan                Enable HTTPS for invited guests and Matrix peers
+  --peer-only          Enable HTTPS for peers and keep the browser local
+  --address IP         Select a private IPv4 address
+  --lan-port PORT      Choose the HTTPS port (default 8788)
+  --tls-cert FILE --tls-key FILE    Supply a certificate and key
+
+Run in a second terminal with the same profile
+  matrix-chat join [--name NAME]       Connect this terminal
+  matrix-chat rooms | who | talk "text"
+  matrix-chat share | revoke ID
+  matrix-chat pair | connect | accept | approve | decline
+  matrix-chat status | retry | pause | resume | remove | disconnect
+  Use --data-dir PATH for a custom or temporary profile.
+
+  matrix-chat --help federation       Read the pairing and privacy guide
+```
+
 ## Take the room offline
 
 Transfer only the locally built `matrix-chat-0.1.0-alpha.0.tgz` to a new project directory. No Node package registry, Synapse, Docker, UI source tree or database service is required there. Use the installed binary to avoid fetching an unrelated registry package.

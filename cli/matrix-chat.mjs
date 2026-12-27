@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { showHelp } from './help.mjs'
 import { createPairing } from './pair.mjs'
 import { networkOptions, credentials } from './network.mjs'
 import { runCommand, terminal } from './terminal.mjs'
@@ -7,16 +8,6 @@ import { spawn } from 'node:child_process'
 import { openProfile, label, UserError } from './profile.mjs'
 import { openRoom } from './room.mjs'
 import { listen, routes } from './http.mjs'
-
-const help = `matrix-chat (--anon | --oidc ISSUER --client-id ID) [--room general] [--port 8787] [--data-dir PATH | --temporary] [--no-open]
-
-Starts a private SQLite room at 127.0.0.1. Press Ctrl+C to stop.
-Use --port 0 for an available port. Temporary profiles are erased on exit.
-Add --lan [--address IP] [--lan-port 8788] [--tls-cert FILE --tls-key FILE] to invite guests.
-In another terminal use matrix-chat join [--name NAME], rooms, who, talk "text", share or revoke ID.
-Use --peer-only instead of --lan for a private browser and a TLS peer listener.
-Pairing commands: pair, connect, accept, approve, decline, status, retry, pause, resume, remove, disconnect.
-Provide the same --data-dir PATH for a custom or temporary profile.`
 
 function parse() {
   const bool = { type: 'boolean' }
@@ -86,9 +77,17 @@ function openBrowser(url) {
 async function main() {
   process.umask(0o077)
   const [action, ...args] = process.argv.slice(2)
+  if (
+    action === 'help' ||
+    (['--help', '-h'].includes(action) && args[0] && !args[0].startsWith('-'))
+  ) {
+    if (args.length > 1 || (args.length && args[0] !== 'federation'))
+      throw new UserError('Usage: matrix-chat --help [federation]')
+    return showHelp(args[0])
+  }
   if (action && !action.startsWith('-')) return runCommand(action, args)
   const options = parse()
-  if (!options) return console.log(help)
+  if (!options) return showHelp()
   // Resolve and validate the configured issuer before creating a profile
   // or opening any listener. A failed discovery never changes login policy.
   let bindOrigins
