@@ -305,7 +305,14 @@ export async function nativeRooms(config, engine, storage) {
       for (const name of names) state = (await coordinate(name, 'join')).state
       await Promise.all(names.map((n) => coordinate(n, 'install')))
       const { late, ordinary } = input ? {} : sources[index]
-      await replay({ id: room.id, actions, users, late, ordinary, local, observers })
+      try {
+        await replay({ id: room.id, actions, users, late, ordinary, local, observers })
+      } catch (error) {
+        // Disclose only a fixed phase, host and numeric status. Never log
+        // the exception, room, account, event, invitation or archive.
+        console.warn('Sample replay failed', engine, index, Number(error.status) || 503)
+        throw error
+      }
       return room
     }
     const rooms = []

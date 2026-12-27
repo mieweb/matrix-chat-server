@@ -14,6 +14,7 @@ import {
   reconfirmationFor,
 } from '@mieweb/matrix-chat-server/revisions'
 import { authenticate } from '../../dist/federation/signing.js'
+import { signNext } from '../../dist/federation/room-graph.js'
 import { connection } from '../../dist/federation/transport.js'
 import { countersignPdu, eventId, signPdu, verifyPdu } from '../../dist/federation/pdu.js'
 
@@ -45,7 +46,7 @@ function client(base, session) {
   }
 }
 
-export function roomFixture({ app, serverName, signer, pin, remote, clientUrl }) {
+export function roomFixture({ app, serverName, signer, pin, remote, clientUrl, storage }) {
   const synapse = client(clientUrl, remote)
   const alice = '@alice:' + serverName
   const peer = pin.serverName
@@ -211,6 +212,50 @@ export function roomFixture({ app, serverName, signer, pin, remote, clientUrl })
     }
     console.log(
       'Fastify ↔ Synapse passed. Both clients read the same message, reply, edit, reconfirmation and redaction in each direction.',
+    )
+
+    // Hold the last native PDU. An independent moderator removes Alice
+    // before her valid offline message reaches the reference server.
+    const snapshot = JSON.parse((await storage.read(serverName + '/rooms')).data).rooms.find(
+      (r) => r.id === roomId,
+    )
+    const sign = (event) =>
+      signNext(
+        snapshot,
+        {
+          sender: alice,
+          origin_server_ts: Date.now(),
+          ...event,
+        },
+        serverName,
+        signer,
+      )
+    const unauthorized = sign({
+      type: 'm.room.member',
+      state_key: remote.user_id,
+      content: { membership: 'leave' },
+    })
+    const offline = sign({ type: message, content: text('Written before removal') })
+    const submit = (pdu) =>
+      signed('/_matrix/federation/v1/send/' + randomUUID(), {
+        origin: serverName,
+        origin_server_ts: Date.now(),
+        pdus: [pdu],
+        edus: [],
+      })
+    await submit(unauthorized)
+    const member = async (user) =>
+      (await synapse(room + 'state/m.room.member/' + encode(user))).membership
+    assert.equal(await member(remote.user_id), 'join')
+    await synapse(room + 'kick', 'POST', { user_id: alice })
+    assert.equal(await member(alice), 'leave')
+    await submit(offline)
+    const { chunk } = await synapse(room + 'messages?dir=f&limit=100')
+    assert.ok(chunk.length > 10 && chunk.length < 100)
+    for (const pdu of [unauthorized, offline])
+      assert.ok(!chunk.some((event) => event.event_id === eventId(pdu)))
+    console.log(
+      'Synapse withheld both an unauthorized removal and a message delayed until after the sender was removed.',
     )
   }
 }

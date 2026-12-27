@@ -424,6 +424,15 @@ async function membershipExercise(t, urls, space, roomId) {
   await step('invite', 'invited')
   await step('join', 'joined')
   await step('kick', 'removed')
+  await step('invite', 'invited')
+  await step('join', 'joined')
+  const conflict = await step('conflict', 'resolved')
+  assert.equal(conflict.outcome, 'kick')
+  await step('invite', 'invited')
+  await step('join', 'joined')
+  t.diagnostic(
+    'Meteor and Fastify committed competing departures. Hono saw them in the opposite order. The remaining hosts selected the same removal and Sam regained access only after a new invitation.',
+  )
   t.diagnostic(
     'A new Fastify room admitted Hono, then Meteor. Meteor left, rejoined by invitation and lost read access on removal. The sample stayed separate.',
   )

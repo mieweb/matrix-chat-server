@@ -1,6 +1,7 @@
 import type { Content, Room } from '../model.js'
 import type { roomStore, State } from '../room-store.js'
-import { membership, roomState } from '../rooms.js'
+import { resolvedState } from './state-resolution.js'
+import { membership } from '../rooms.js'
 import { userParts } from './devices.js'
 import { fetchHistory } from './history.js'
 import { allowedMembership, applyMembership, member } from './member-events.js'
@@ -42,6 +43,53 @@ function invitation(data: State, id: string, user: string) {
   return data.invitations?.find((i) => i.invite.room_id === id && i.invite.state_key === user)
 }
 
+// Bind cancellation to this exact invitation and signed response. An old
+// removal cannot erase a subsequent decision for the same user.
+export function withdrawnJoin(data: State, event: Pdu) {
+  if (event.type !== member || event.content.membership !== 'leave' || !event.state_key) return
+  const pending = invitation(data, event.room_id, event.state_key)
+  const reply = pending?.reply
+  if (
+    !pending ||
+    !reply ||
+    reply.content.membership !== 'join' ||
+    event.sender !== pending.create.sender ||
+    event.depth <= reply.depth ||
+    !event.prev_events.length ||
+    !event.auth_events.includes(eventId(pending.create)) ||
+    !event.auth_events.includes(eventId(reply))
+  )
+    return
+  return pending
+}
+
+// A send_join acknowledgement can be lost before the invited server has a
+// room graph. A subsequent kick makes backfill unavailable by design. Only
+// withdraw that pending decision. Never install an event or grant access
+// using this shortcut. Both signatures have already been verified by receive.
+export function pendingWithdrawal(data: State, origin: string, events: Pdu[]) {
+  const [event] = events
+  if (events.length !== 1 || userParts(event.sender).server !== origin) return
+  const pending = withdrawnJoin(data, event)
+  if (!pending?.reply) return
+  // On a resident host normal authorization must process the kick for the
+  // other accounts. The special case only covers an uninstalled join.
+  const room = data.rooms.find((r) => r.id === event.room_id)
+  if (
+    room &&
+    (!room.graph?.dynamic ||
+      room.graph.links[eventId(pending.reply)] ||
+      resolvedState(room).some(
+        (e) =>
+          e.type === member &&
+          e.content.membership === 'join' &&
+          userParts(e.state_key).server === userParts(event.state_key).server,
+      ))
+  )
+    return
+  return pending
+}
+
 function makeEvent(room: Room, sender: string, target: string, action: Action) {
   const data = {
     type: member,
@@ -79,12 +127,7 @@ function publish(room: Room, pdu: Pdu, server: string, data: State, position: nu
 // after further traffic. It may never release history after a later removal.
 function joinResponse(room: Room, pdu: Pdu, server: string) {
   const graph = room.graph!
-  const ancestors = new Set(pdu.prev_events)
-  for (const id of ancestors) for (const parent of graph.links[id].prev) ancestors.add(parent)
-  const state = roomState({
-    ...room,
-    events: room.events.filter((e) => ancestors.has(e.event_id)),
-  }).map((e) => graph.pdus![e.event_id])
+  const state = resolvedState(room, pdu.prev_events).map((e) => graph.pdus![e.event_id])
   const auth = new Set(state.flatMap((p) => p.auth_events))
   for (const id of auth) for (const parent of graph.links[id].auth) auth.add(parent)
   return {
@@ -233,7 +276,9 @@ export function dynamicMembership(
         publish(room, pdu, server, data, position)
       }
       if (status === 'join') {
-        requireRoom(membership(room, pdu.sender) === 'join')
+        requireRoom(
+          resolvedState(room).some((e) => e.event_id === ref && e.content.membership === 'join'),
+        )
         response = joinResponse(room, pdu, server)
       }
       return !retry

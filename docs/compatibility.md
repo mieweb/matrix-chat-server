@@ -48,7 +48,7 @@ The [SuperChat example](../examples/superchat/README.md) uses two Chromium conte
 
 ## Native Fastify federation
 
-The [native pilot](native-federation.md) stores signing identity bindings, delivery queues and receipts in application storage. The packed Fastify pair uses real MIE ChimeraDB with separate collections. The optional Synapse comparison uses memory storage on the native side. Both tests cover signed requests and device delivery. Both also compare messages, edits, reconfirmations and redactions in fixed-membership shared rooms. The [dynamic membership test](dynamic-membership.md) exercises signed invites, joins and departures between pinned native hosts. [The native roadmap](https://github.com/mieweb/matrix-chat-server/issues/17) tracks remaining federation work.
+The [native pilot](native-federation.md) stores signing identity bindings, delivery queues and receipts in application storage. The packed Fastify pair uses real MIE ChimeraDB with separate collections. The optional Synapse comparison uses memory storage on the native side. Both tests cover signed requests and device delivery. Both also compare messages, edits, reconfirmations and redactions in fixed-membership shared rooms. The [dynamic membership test](dynamic-membership.md) exercises signed invites, joins and departures between pinned native hosts. [Partition tests](dynamic-membership.md#resolve-a-split) compare membership conflicts with Synapse and check stale confirmations after a removal. [The native roadmap](https://github.com/mieweb/matrix-chat-server/issues/17) tracks remaining federation work.
 
 ## Federated lab
 

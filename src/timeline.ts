@@ -11,7 +11,7 @@ import { clientSetup } from './client-setup.js'
 import { MatrixError } from './errors.js'
 import { handleRoom, membership, roomState } from './rooms.js'
 import { payload } from './request.js'
-import type { Content, RoomEvent } from './model.js'
+import type { Content, Room, RoomEvent } from './model.js'
 import type { Options } from './index.js'
 
 type Resolve = (headers: Headers) => Promise<{ user_id: string; device_id: string }>
@@ -39,6 +39,20 @@ function validateEvent(previous: RoomEvent[], next: RoomEvent) {
     )
 }
 
+// The cursor is an append offset. Compute the graph heads at that offset
+// instead of treating the last membership event to arrive as authoritative.
+function stateAtStart(room: Room, start: number) {
+  const events = room.events.slice(0, start)
+  const graph = room.graph
+  if (!graph?.dynamic) return roomState({ ...room, events })
+  const heads = new Set<string>()
+  for (const event of events) {
+    for (const id of graph.links[event.event_id].prev) heads.delete(id)
+    heads.add(event.event_id)
+  }
+  return roomState({ ...room, graph: { ...graph, heads: [...heads] } })
+}
+
 // The room document's version is a local sync position. Room pagination uses
 // offsets within a single append-only timeline, independent of other rooms.
 async function sync(
@@ -58,7 +72,7 @@ async function sync(
   const visibleRooms = []
   const hidden = []
   const invited = (data.invitations ?? []).filter((i) => i.invite.state_key === userId)
-  const waiting = invited.map(({ create, invite }) => ({
+  const waiting: Room[] = invited.map(({ create, invite }) => ({
     id: create.room_id,
     creator: create.sender,
     events: [clientEvent(create), clientEvent(invite)],
@@ -67,9 +81,11 @@ async function sync(
     ...data.rooms.filter((r) => !waiting.some((i) => i.id === r.id)),
     ...waiting,
   ]) {
-    const member = room.events.findLast((e) => e.type === 'm.room.member' && e.state_key === userId)
+    const state = roomState(room)
+    const member = state.find((e) => e.type === 'm.room.member' && e.state_key === userId)
     if (!member) continue
-    if (await allowed('GET', ['rooms', room.id, 'messages'])) visibleRooms.push({ room, member })
+    if (await allowed('GET', ['rooms', room.id, 'messages']))
+      visibleRooms.push({ room, member, state })
     else hidden.push(room.id)
   }
   // A host policy change may restore access without writing a Matrix event.
@@ -83,15 +99,14 @@ async function sync(
   const join: Content = {},
     invite: Content = {},
     leave: Content = {}
-  for (const { room, member } of visibleRooms) {
+  const useAfter = query.get('use_state_after') === 'true'
+  for (const { room, member, state } of visibleRooms) {
     const status = member.content.membership
     if (status === 'invite' && changes(member)) {
-      const state = roomState(room).filter(
-        (e) => e.type !== 'm.room.member' || e.state_key === userId,
-      )
+      const inviteState = state.filter((e) => e.type !== 'm.room.member' || e.state_key === userId)
       invite[room.id] = {
         invite_state: {
-          events: state.map(({ sender, type, state_key, content }) => ({
+          events: inviteState.map(({ sender, type, state_key, content }) => ({
             sender,
             type,
             state_key,
@@ -101,15 +116,27 @@ async function sync(
       }
     }
     if (status === 'leave' && changes(member) && since !== null)
-      leave[room.id] =
-        limit === 0
-          ? { state: { events: [member] }, timeline: { events: [], limited: true } }
-          : { timeline: { events: [member], limited: false } }
+      leave[room.id] = {
+        ...(useAfter
+          ? { state_after: { events: [member] } }
+          : limit === 0
+            ? { state: { events: [member] } }
+            : {}),
+        timeline: { events: limit === 0 ? [] : [member], limited: limit === 0 },
+      }
     if (status !== 'join') continue
     const full = changes(member) || query.get('full_state') === 'true'
     const events = full ? room.events : room.events.filter(changes)
     if (!full && !events.length) continue
-    const visible = events.slice(Math.max(0, events.length - limit))
+    let visible = events.slice(Math.max(0, events.length - limit))
+    if (room.graph?.dynamic && !useAfter) {
+      // A legacy client applies timeline state in arrival order. If doing
+      // so would overwrite a winner, send a limited timeline starting after
+      // the conflict, with the authoritative state at that boundary.
+      const tail = roomState({ ...room, graph: undefined, events: visible })
+      if (tail.some((e) => !state.includes(e)))
+        visible = visible.slice(visible.findLastIndex((e) => e.state_key !== undefined) + 1)
+    }
     const start = room.events.length - visible.length
     join[room.id] = {
       timeline: {
@@ -117,11 +144,15 @@ async function sync(
         limited: visible.length !== events.length,
         prev_batch: String(start),
       },
-      state: {
-        events: roomState({ ...room, events: room.events.slice(0, start) }).filter(
-          (e) => full || changes(e),
-        ),
-      },
+      ...(useAfter
+        ? { state_after: { events: state } }
+        : {
+            state: {
+              events: stateAtStart(room, start).filter(
+                (e) => full || room.graph?.dynamic || changes(e),
+              ),
+            },
+          }),
       ephemeral: { events: [] },
       account_data: { events: [] },
     }

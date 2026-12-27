@@ -48,7 +48,8 @@ Open **Tools → Room membership** in a native workspace with all links restored
 1. Choose **Invite Sam**. Meteor now holds a signed invitation. Sam cannot read history yet.
 2. Choose **Join as Sam**. Meteor signs the join and retrieves verified history. All three hosts must report the same membership event.
 3. Choose **Leave as Sam**, then invite and join again. Choose **Remove Sam**. Both remaining hosts must agree on the change and Meteor must deny Sam access.
-4. Use a fresh workspace to start over. The shared status panel follows the latest verified step. The same test can be run with [three browser sessions](membership-verify.mjs).
+4. Invite Sam back and join again. Select **Run leave and removal together**. Sam leaves on Meteor while Alex removes Sam on Fastify. Neither sees the other change until both decisions are signed. Hono receives the departure first. Fastify already has the removal. The panel shows the winner only after both report the same event ID and Meteor denies Sam access. See [state resolution](../../docs/dynamic-membership.md#resolve-a-split).
+5. Use a fresh workspace to start over. The shared status panel follows the latest verified step. The same test can be run with [three browser sessions](membership-verify.mjs).
 
 The [native membership API](../../docs/dynamic-membership.md) lets applications invite users on configured partner servers. The lab restricts the exercise to test roles on its three pinned servers. No participant can supply an arbitrary destination or change an existing sample's membership.
 
@@ -58,7 +59,9 @@ All three applications run [the packed TypeScript homeserver](native/README.md) 
 
 **Old invitations.** Rooms from the previous Synapse preview have separate identities and histories. Import a previously exported synthetic chat to start a new native room. Replay assigns new IDs and timestamps. Old links display a fresh-start action. The [rollback procedure](deploy/README.md#operations) preserves the previous release and its stores.
 
-The deployed services set `MATRIX_LAB_PREPARE_SAMPLES=1`. Each app prepares one unclaimed workspace in advance and replaces it after use. A visitor gets a unique set of sample rooms. Setup finishes one room at a time within each workspace, with all three apps installing that room in parallel. The app discards unclaimed samples more than one hour old, so a new link has at least 23 hours remaining. Imports always create separate rooms. Requests are queued per application, with up to four admitted at once. If the lab is busy, reopen an existing link or retry after a moment.
+The public guest creates fresh samples on demand. This lets each application finish starting before any sample needs its peers. Each visitor gets a unique set of rooms. Setup finishes one room at a time within each workspace, with all three apps installing that room in parallel. Imports always create separate rooms. Requests are queued per application, with up to four admitted at once. Reopening a shared invitation skips sample preparation.
+
+Hosts with capacity for background work can set `MATRIX_LAB_PREPARE_SAMPLES=1`. Each such app prepares one unclaimed workspace in advance and replaces it after use. It discards unclaimed samples more than one hour old, so a new link has at least 23 hours remaining.
 
 The browser opts in to asynchronous preparation with `Prefer: respond-async` on a new native `POST /matrix/api/open` or `POST /matrix/api/import`. A ready workspace returns immediately. After four seconds the server can return HTTP 202 with an opaque `pending` value and a two-second retry interval. Post only `{"pending":"<value>"}` to the same endpoint on the same host with the same header to collect the result. Polls do not consume creation credits. Never repeat the original request while it is pending. Completion consumes the token. A restart or five-minute expiry discards it. Keep tokens out of logs and URLs. Existing invitations, the optional bridge and clients without the preference use synchronous responses.
 

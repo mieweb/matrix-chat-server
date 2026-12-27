@@ -53,26 +53,35 @@ export function delivery(storage, runtime, destinations, paused = () => false) {
     const row = await storage.read(key)
     const active = JSON.parse(row?.data ?? '[]').filter((item) => item.expires > Date.now())
     if (!active.length) return
-    // Recovery reads both queues for each workspace. Space out the reads so
-    // thousands of idle rooms cannot monopolize the pool during startup.
-    function later(index, ms) {
+    // Check for work once per workspace before starting both destination
+    // workers. Wait for the reads so a slow store cannot accumulate batches.
+    async function inspect({ scope, expires }) {
+      if (closed || expires <= Date.now()) return
+      try {
+        if ((await runtime(scope, expires).federation.pending()) === 0) return
+      } catch {
+        // An unreadable queue may still contain work. Use normal retries.
+      }
+      if (closed || expires <= Date.now()) return
+      schedule(scope, expires)
+      // A dead sender can still own a 30-second lease. The first flush may
+      // return zero even though pending() observed that transaction.
+      later(() => schedule(scope, expires), 31000)
+    }
+    function later(run, ms) {
       const timer = setTimeout(() => {
         recovery.delete(timer)
-        sweep(index)
+        run()
       }, ms).unref()
       recovery.add(timer)
     }
-    function sweep(index) {
+    async function sweep(index) {
       const batch = active.slice(index, index + 2)
-      for (const { scope, expires } of batch) {
-        if (expires > Date.now()) schedule(scope, expires)
-      }
-      if (index + batch.length < active.length) later(index + batch.length, 250)
+      await Promise.all(batch.map(inspect))
+      const next = index + batch.length
+      if (!closed && next < active.length) later(() => sweep(next), 250)
     }
-    sweep(0)
-    // A dead sender can still own a 30-second lease at startup. A zero count
-    // is indistinguishable from an empty queue until that lease expires.
-    later(0, 31000)
+    void sweep(0)
   }
   function close() {
     closed = true

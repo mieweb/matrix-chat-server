@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { MatrixError } from '../errors.js'
 import type { Content, Room, RoomEvent } from '../model.js'
+import { beforeEvent } from './state-resolution.js'
 import { membership } from '../rooms.js'
 import { userParts } from './devices.js'
 import { clientEvent, countersignPdu, redactedPdu, signPdu, verifyPdu, type Pdu } from './pdu.js'
@@ -8,6 +9,7 @@ import type { Signer } from './signing.js'
 
 export interface Graph {
   dynamic?: boolean
+  softFailed?: Record<string, true>
   /** Exact signed events retained for authenticated history reads. Older stores have links only. */
   pdus?: Record<string, Pdu>
   base: string
@@ -45,15 +47,20 @@ function authIds(room: Room, next: Candidate) {
   return [...new Set(refs.flatMap((e) => (e ? [e.event_id] : [])))]
 }
 
-export function link(room: Room, pdu: Pdu, id: string) {
+export function link(room: Room, pdu: Pdu, id: string, softFailed = false) {
   const graph = room.graph!
   const pdus = (graph.pdus ??= {})
   pdus[id] = pdu
+  graph.links[id] = { depth: pdu.depth, prev: pdu.prev_events, auth: pdu.auth_events }
+  if (softFailed) {
+    // A valid causal ancestor, but no new head, redaction or client event.
+    ;(graph.softFailed ??= {})[id] = true
+    return
+  }
   if (pdu.type === 'm.room.redaction' && typeof pdu.content.redacts === 'string') {
     const target = pdus[pdu.content.redacts]
     if (target) pdus[pdu.content.redacts] = redactedPdu(target)
   }
-  graph.links[id] = { depth: pdu.depth, prev: pdu.prev_events, auth: pdu.auth_events }
   graph.heads = [...graph.heads.filter((head) => !pdu.prev_events.includes(head)), id]
   if (graph.heads.length > 20)
     throw new MatrixError(503, 'M_UNKNOWN', 'Too many concurrent room branches, retry after merge')
@@ -79,7 +86,7 @@ export function template(room: Room, event: Omit<RoomEvent, 'room_id' | 'event_i
     ...event,
     room_id: room.id,
     prev_events,
-    auth_events: authIds(room, event),
+    auth_events: authIds(beforeEvent(room, prev_events), event),
     depth: depth(room, prev_events),
   }
 }
@@ -94,13 +101,15 @@ export function signNext(
 }
 
 export function checkLinks(room: Room, pdu: Pdu) {
-  const auth = authIds(room, pdu)
+  const before = beforeEvent(room, pdu.prev_events)
+  const auth = authIds(before, pdu)
   requireRoom(
     pdu.room_id === room.id &&
       pdu.depth === depth(room, pdu.prev_events) &&
       auth.length === pdu.auth_events.length &&
       auth.every((id) => pdu.auth_events.includes(id)),
   )
+  return before
 }
 
 // Only the causal past of a confirmation can tell us what the author reviewed.
@@ -108,8 +117,8 @@ export function checkLinks(room: Room, pdu: Pdu) {
 // edit reached this server before the confirmation.
 export function causalHistory(room: Room, pdu: Pdu) {
   const graph = room.graph!
-  requireRoom(pdu.state_key === undefined && membership(room, pdu.sender) === 'join')
-  checkLinks(room, pdu)
+  const before = checkLinks(room, pdu)
+  requireRoom(pdu.state_key === undefined && membership(before, pdu.sender) === 'join')
   const seen = new Set<string>()
   const stack = [...pdu.prev_events]
   while (stack.length) {
@@ -123,7 +132,13 @@ export function causalHistory(room: Room, pdu: Pdu) {
     }
   }
   requireRoom(seen.has(graph.base))
-  return room.events.filter((e) => e.state_key !== undefined || seen.has(e.event_id))
+  const result = room.events.filter((e) => e.state_key !== undefined || seen.has(e.event_id))
+  // Validate references against what the author could see. Hidden ancestors
+  // participate only here, never in the client's revision projection.
+  if (graph.softFailed) {
+    for (const id of seen) if (graph.softFailed[id]) result.push(clientEvent(graph.pdus![id]))
+  }
+  return result
 }
 
 function checkPower(content: Content, creator: string) {

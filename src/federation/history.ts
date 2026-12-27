@@ -80,11 +80,15 @@ export function historyResponse(room: Room, server: string, kind: string, params
   if (!limit || !ids.length || ids.length > 20 || !ids.every(validId)) throw invalid()
   const seen = new Set<string>()
   const pdus: Pdu[] = []
+  const required = new Set<string>()
   let bytes = 0
   // Include the requested extremities. Never fall through to another room,
   // and never reconstruct an old signature from a client event.
   for (const id of ids) {
     if (seen.has(id)) continue
+    // Only disclose a soft-failed event as a necessary predecessor of an
+    // authorized event. It is not a valid backfill starting point.
+    if (graph.softFailed?.[id] && !required.has(id)) continue
     seen.add(id)
     const event = graph.pdus?.[id]
     if (!event) continue
@@ -92,6 +96,7 @@ export function historyResponse(room: Room, server: string, kind: string, params
     if (bytes > 1024 * 1024 - 1024) break
     pdus.push(event)
     if (pdus.length >= Math.min(limit, 100)) break
+    for (const ref of event.prev_events) required.add(ref)
     ids.push(...event.prev_events)
   }
   if (!pdus.length) throw missing()

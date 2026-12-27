@@ -113,6 +113,24 @@ try {
   console.log(
     'Fastify created the test room. Meteor joined, left, rejoined and reported revoked access. Hono saw each membership change.',
   )
+  await action(alex, 'Invite Sam', 'invited')
+  await check('Alex invited')
+  await action(sam, 'Join as Sam', 'joined')
+  await check('Sam joined')
+  const { outcome } = await action(jordan, 'Run leave and removal together', 'resolved')
+  assert.ok(['kick', 'leave'].includes(outcome))
+  await check(
+    'Fastify and Hono agreed on ' + (outcome === 'kick' ? 'Alex’s removal' : 'Sam’s departure'),
+  )
+  for (const page of all)
+    await expect(controls(page).getByRole('status')).toContainText('Meteor denied Sam access')
+  await capture(jordan, 'membership-resolved')
+  await capture(sam, 'membership-resolved-phone')
+  console.log(
+    'Concurrent leave and removal resolved to',
+    outcome,
+    'in each browser. Meteor denied Sam access.',
+  )
   phase = 'checking the original conversation'
   for (const page of all) {
     await button(page, 'Close tools').click()
