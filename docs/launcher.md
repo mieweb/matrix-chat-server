@@ -56,3 +56,7 @@ To keep two independent copies of a new conversation, [follow the pairing exerci
 ## Use your own identity provider
 
 Start with `--oidc ISSUER --client-id ID` in place of `--anon` and follow the [OpenID Connect setup](launcher-oidc.md). Discovery runs before the launcher opens listeners. Use a separate profile for each sign-in configuration. To authorize a terminal, run `matrix-chat join` and approve its code in your signed-in browser. Anonymous registration by name stays disabled.
+
+## Review results
+
+The [acceptance record](../browser/evidence/README.md) includes the tested revisions, browser screenshots, independent Matrix client exchange and remaining two-computer checks. For a one-off test from the directory containing the private tarball, use `npx --offline --yes --package=./matrix-chat-0.1.0-alpha.0.tgz matrix-chat --anon --port 0`. This uses the local package. No public npm release is required.
