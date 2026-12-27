@@ -1,3 +1,4 @@
+import { invitations } from './terminal.mjs'
 import { randomBytes } from 'node:crypto'
 import { createMatrixServer, localUserId } from '../dist/index.js'
 import { digest, secret, label, UserError } from './profile.mjs'
@@ -19,6 +20,10 @@ export async function openRoom(profile, options) {
   const makeServer = (federation) =>
     createMatrixServer({ serverName, storage, identity, federation })
   const server = makeServer(false)
+  const invites = invitations()
+  db.exec(`CREATE TABLE IF NOT EXISTS guest_access (
+    credential TEXT PRIMARY KEY REFERENCES sessions(credential) ON DELETE CASCADE, room TEXT NOT NULL
+  ) STRICT`)
   const mxid = (id) => localUserId(id, serverName)
   const service = mxid(system)
   async function matrix(token, method, path, data) {
@@ -54,7 +59,19 @@ export async function openRoom(profile, options) {
     room = { id, name }
   }
 
-  async function people(token, roomId) {
+  // Guests may only see the invited room even if the same external identity
+  // has a local account with additional memberships.
+  const guestServer = createMatrixServer({
+    serverName,
+    storage,
+    identity: {
+      ...identity,
+      authorize: (_id, { path }) =>
+        path[0] === 'sync' || (path[0] === 'rooms' && path[1] === room.id),
+    },
+  })
+  async function people(token, roomId, guest = false) {
+    if (guest && roomId !== room.id) throw denied()
     const { chunk } = await matrix(
       token,
       'GET',
@@ -69,41 +86,52 @@ export async function openRoom(profile, options) {
           : id,
       }))
   }
-  function lookup(credential) {
+  function lookup(credential, guest = false) {
     if (!credential) throw denied()
     const row = db
-      .prepare('SELECT account, expires FROM sessions WHERE credential=? AND expires>?')
+      .prepare(
+        'SELECT account, expires, room FROM sessions LEFT JOIN guest_access USING(credential) WHERE credential=? AND expires>?',
+      )
       .get(digest(credential), Date.now())
-    if (!row) throw denied()
+    if (!row || (guest ? row.room !== room.id : row.room !== null)) throw denied()
     return row
   }
   // Keep the renewable device credential separate from short-lived Matrix
   // tokens. A logout revokes every exchange made with this device credential.
-  function access(request) {
+  function access(request, guest = false) {
     const token = bearer(request)
     const now = Date.now()
     if (
       !token ||
       !db
         .prepare(
-          `SELECT 1 FROM devices d JOIN sessions s USING(credential)
-        WHERE d.token=? AND d.expires>? AND s.expires>?`,
+          `SELECT 1 FROM devices d JOIN sessions s USING(credential) LEFT JOIN guest_access g USING(credential)
+        WHERE d.token=? AND d.expires>? AND s.expires>? AND g.room IS ?`,
         )
-        .get(digest(token), now, now)
+        .get(digest(token), now, now, guest ? room.id : null)
     )
       throw denied()
     return token
   }
-  function logout(credential) {
-    lookup(credential)
+  function copySession(credential) {
+    const { account, expires } = lookup(credential)
+    const copy = secret()
+    db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(digest(copy), account, expires)
+    return copy
+  }
+  function logout(credential, guest) {
+    lookup(credential, guest)
     db.prepare('DELETE FROM sessions WHERE credential=?').run(digest(credential))
   }
-  async function session(body, credential) {
-    if (body.invite || body.login || options.mode !== 'anon') throw denied()
+  async function session(body, credential, guest = false) {
+    if ((!guest && body.invite) || body.login || options.mode !== 'anon') throw denied()
     let id
-    if (credential) id = lookup(credential).account
-    else {
+    if (credential) {
+      id = lookup(credential, guest).account
+      if (guest && body.invite) invites.consume(body.invite)
+    } else {
       const name = label(body.name, 'display name')
+      if (guest) invites.consume(body.invite)
       id = 'u' + randomBytes(16).toString('hex')
       db.prepare('INSERT INTO participants VALUES (?, ?)').run(id, name)
       credential = secret()
@@ -112,6 +140,8 @@ export async function openRoom(profile, options) {
         id,
         Date.now() + 30 * 86400000,
       )
+      if (guest)
+        db.prepare('INSERT INTO guest_access VALUES (?,?)').run(digest(credential), room.id)
     }
     const auth = await server.exchange(id)
     const path = 'rooms/' + encodeURIComponent(room.id)
@@ -133,5 +163,16 @@ export async function openRoom(profile, options) {
       people: await people(auth.access_token, room.id),
     }
   }
-  return { room, session, access, logout, people, server }
+  return {
+    room,
+    session,
+    access,
+    logout,
+    people,
+    server,
+    guestServer,
+    copySession,
+    invites,
+    matrix,
+  }
 }

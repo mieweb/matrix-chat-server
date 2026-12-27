@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowRight, Globe, LogOut, MessagesSquare, Monitor, Users, X } from 'lucide-react'
+import {
+  ArrowRight,
+  Globe,
+  LogOut,
+  MessagesSquare,
+  Monitor,
+  Terminal,
+  Users,
+  X,
+} from 'lucide-react'
 import { createClient } from '../examples/superchat/client.mjs'
 import { Conversation } from '../examples/superchat/conversation.jsx'
 import { request, withRenewal } from './session.mjs'
@@ -55,7 +64,11 @@ function Join({ info, credential, start, initialError }) {
         return
       }
       await start({ name, invite: invite || undefined }, credential)
-    } catch {
+    } catch (err) {
+      if (credential && invite && err.status === 401) {
+        setError('Your session ended. Sign in again to use this invitation.')
+        return
+      }
       setError(
         invite
           ? 'Couldn’t join with this invitation. Ask the host for a new link.'
@@ -112,8 +125,71 @@ function Join({ info, credential, start, initialError }) {
   )
 }
 
-function Members({ people, self, signOut, anonymous }) {
+function ConnectTerminal({ credential }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  async function connect(event) {
+    event.preventDefault()
+    if (busy) return
+    const input = event.currentTarget.elements.code
+    const code = input.value.trim()
+    if (!code) return
+    setBusy(true)
+    setMessage('')
+    try {
+      await request('terminal', { token: credential, body: { code } })
+      setMessage('Approved. Return to your terminal to finish connecting.')
+      setOpen(false)
+    } catch {
+      setMessage('Check your code or run matrix-chat join for a new one.')
+    } finally {
+      input.value = ''
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="terminal">
+      <button
+        className="sign-out"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(!open)
+          setMessage('')
+        }}
+      >
+        <Terminal size={16} /> Connect terminal
+      </button>
+      {open && (
+        <form onSubmit={connect}>
+          <p>
+            Run <code>matrix-chat join</code> in your own terminal. This gives it access as you.
+            Never enter someone else’s code.
+          </p>
+          <label>
+            One-time code
+            <input
+              name="code"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+              maxLength={128}
+            />
+          </label>
+          <button className="d-primary" disabled={busy}>
+            Approve terminal
+          </button>
+        </form>
+      )}
+      <p role="status">{message}</p>
+    </div>
+  )
+}
+
+function Members({ people, self, signOut, anonymous, terminalCredential }) {
   const dialog = useRef(null)
+  const [show, setShow] = useState(false)
   const [error, setError] = useState('')
   async function logout() {
     if (
@@ -134,11 +210,19 @@ function Members({ people, self, signOut, anonymous }) {
       <button
         className="members"
         aria-label="Room members"
-        onClick={() => dialog.current.showModal()}
+        onClick={() => {
+          setShow(true)
+          dialog.current.showModal()
+        }}
       >
         <Users size={17} /> {people.length}
       </button>
-      <dialog ref={dialog} className="demo-edit roster" aria-label="Room members">
+      <dialog
+        ref={dialog}
+        className="demo-edit roster"
+        aria-label="Room members"
+        onClose={() => setShow(false)}
+      >
         <button
           className="dismiss"
           aria-label="Close members"
@@ -156,6 +240,7 @@ function Members({ people, self, signOut, anonymous }) {
             </li>
           ))}
         </ul>
+        {show && terminalCredential && <ConnectTerminal credential={terminalCredential} />}
         <button className="sign-out" onClick={logout}>
           <LogOut size={16} /> Sign out
         </button>
@@ -217,6 +302,7 @@ function Chat({ session, info, signOut }) {
           self={session.user_id}
           signOut={signOut}
           anonymous={info.mode === 'anon'}
+          terminalCredential={!info.guestOnly && session.credential}
         />
       </header>
       {info.temporary && (
@@ -247,16 +333,27 @@ function Chat({ session, info, signOut }) {
 
 function App({ info }) {
   const storage = info.temporary ? sessionStorage : localStorage
-  const key = 'superchat/' + info.serverName
+  // A guest can only resume in the room where the invitation was redeemed.
+  const key = 'superchat/' + info.serverName + (info.guestOnly ? '/' + info.room.id : '')
   const [credential, setCredential] = useState(() => storage.getItem(key))
   const [session, setSession] = useState()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
   async function start(body, token) {
-    const grant = await request('session', { token, body })
-    storage.setItem(key, grant.credential)
-    setSession(withRenewal(grant))
+    try {
+      const grant = await request('session', { token, body })
+      storage.setItem(key, grant.credential)
+      setSession(withRenewal(grant))
+    } catch (error) {
+      // The host validates the existing session before consuming an invitation.
+      // Let the visitor sign in again with that same, still unused link.
+      if (token && body.invite && error.status === 401) {
+        storage.removeItem(key)
+        setCredential(null)
+      }
+      throw error
+    }
   }
 
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { createServer as secureServer } from 'node:https'
 import { readFileSync } from 'node:fs'
 import { UserError } from './profile.mjs'
 import { bearer } from './room.mjs'
@@ -13,10 +14,19 @@ const assets = new Map([
 const policy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-export function routes(profile, host, options) {
+export function routes(profile, host, options, guest = false) {
   return async (request, url) => {
     const { pathname, searchParams } = url
     const { method } = request
+    if (guest && options.network.peerOnly) throw new UserError('Unknown endpoint.', 404)
+    if (!guest && method === 'POST' && pathname === '/api/command') {
+      if (bearer(request) !== profile.owner) throw new UserError('Owner access required.', 403)
+      return Response.json({ output: await host.terminal.command(await payload(request)) })
+    }
+    if (!guest && method === 'POST' && pathname === '/api/terminal') {
+      host.terminal.attach((await payload(request)).code, bearer(request))
+      return Response.json({})
+    }
     if (method === 'GET' && assets.has(pathname)) {
       const [file, type] = assets.get(pathname)
       const data = readFileSync(new URL('../dist/browser/' + file, import.meta.url))
@@ -28,22 +38,22 @@ export function routes(profile, host, options) {
         serverName: profile.serverName,
         mode: options.mode,
         temporary: options.temporary,
-        lan: false,
-        guestOnly: false,
+        lan: !!options.guestOrigin,
+        guestOnly: guest,
       })
     if (method === 'POST' && pathname === '/api/session')
-      return Response.json(await host.session(await payload(request), bearer(request)))
+      return Response.json(await host.session(await payload(request), bearer(request), guest))
     if (method === 'POST' && pathname === '/api/logout') {
-      host.logout(bearer(request))
+      host.logout(bearer(request), guest)
       return Response.json({})
     }
     if (method === 'GET' && pathname === '/api/people')
       return Response.json({
-        people: await host.people(host.access(request), searchParams.get('roomId')),
+        people: await host.people(host.access(request, guest), searchParams.get('roomId'), guest),
       })
     if (pathname.startsWith('/_matrix/client/')) {
       if (pathname !== '/_matrix/client/versions' && pathname !== '/_matrix/client/v3/login')
-        host.access(request)
+        host.access(request, guest)
       // Only the private host can create, invite or change memberships.
       if (
         method === 'POST' &&
@@ -51,15 +61,15 @@ export function routes(profile, host, options) {
         !/^\/_matrix\/client\/v3\/user\/[^/]+\/filter$/.test(pathname)
       )
         throw new UserError('Room administration is private.', 403)
-      return host.server.handle(request)
+      return (guest ? host.guestServer : host.server).handle(request)
     }
     throw new UserError('Unknown endpoint.', 404)
   }
 }
 
-export async function listen(port, route) {
+export async function listen(port, route, address = '127.0.0.1', tls) {
   let origin
-  const listener = createServer(async (req, res) => {
+  const handler = async (req, res) => {
     const controller = new AbortController()
     res.once('close', () => controller.abort())
     try {
@@ -110,12 +120,13 @@ export async function listen(port, route) {
         }),
       )
     }
-  })
+  }
+  const listener = tls ? secureServer(tls, handler) : createServer(handler)
   await new Promise((resolve, reject) => {
     listener.once('error', reject)
-    listener.listen(port, '127.0.0.1', resolve)
+    listener.listen(port, address, resolve)
   })
-  origin = 'http://127.0.0.1:' + listener.address().port
+  origin = new URL((tls ? 'https://' : 'http://') + address + ':' + listener.address().port).origin
   return {
     origin,
     close: () =>
