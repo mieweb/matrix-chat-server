@@ -77,7 +77,7 @@ export function validateArchive(input) {
 
 // A v1 chat is a single sequence. Each send answers the previous message
 // and records the exact versions of all its ancestors in that sequence.
-function wire(command, versions) {
+export function wire(command, versions) {
   const known = [...versions.values()]
   const context = (pair) => known.slice(0, known.indexOf(pair))
   if (command.type === 'reconfirm')
@@ -114,7 +114,7 @@ function wire(command, versions) {
   ]
 }
 
-function advance(versions, actionNumber, command, event_id) {
+export function advance(versions, actionNumber, command, event_id) {
   if (command.type === 'send')
     versions.set(String(actionNumber), { event_id, revision_id: event_id })
   if (command.type === 'edit') versions.get(command.messageId).revision_id = event_id

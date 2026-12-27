@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { matrixLab, isMatrixSpace } from './matrix.mjs'
 import { pathToFileURL } from 'node:url'
 import {
   createDocumentStorage,
@@ -7,7 +9,8 @@ import {
 } from '@mieweb/matrix-chat-server'
 import { fixtureIdentity, seedRooms } from '../superchat/fixtures.mjs'
 
-import { bridge, engines, domain, names, home, slot, importRoom, maxSize } from './bridge.mjs'
+import { engines, names, maxSize } from './engines.mjs'
+import { bridge, domain, home, slot, importRoom } from './bridge.mjs'
 import { workspaceArchive } from './archive.mjs'
 const reply = (data, status = 200) =>
   Response.json(data, { status, headers: { 'cache-control': 'no-store' } })
@@ -25,10 +28,20 @@ export async function createLab({
   capacity = limit,
   secret = process.env.MATRIX_LAB_SECRET,
   ports,
+  transport = 'matrix',
+  config,
 }) {
   if (!Object.hasOwn(engines, engine)) throw new Error('Unknown demo engine')
   storage ??= createDocumentStorage(collection)
   samples ??= (await import(pathToFileURL(process.env.MATRIX_LAB_SAMPLES))).samples
+  if (transport !== 'bridge' && transport !== 'matrix') throw new Error('Unknown transport')
+  if (transport === 'matrix' && !config) {
+    const path = process.env.MATRIX_HOMESERVERS
+    if (!path) throw new Error('Provide MATRIX_HOMESERVERS or select bridge explicitly')
+    config = JSON.parse(await readFile(path, 'utf8'))
+  }
+  const native =
+    transport === 'matrix' ? matrixLab({ engine, storage, samples, config }) : undefined
   const identity = fixtureIdentity(samples)
   const peers = bridge(engine, storage, secret, ports)
   const serverName = domain(engine)
@@ -112,6 +125,13 @@ export async function createLab({
       const data = await request.json().catch(() => null)
       if (!data || Array.isArray(data) || typeof data !== 'object')
         return error(400, 'Invalid request')
+      if (data.transport !== undefined && !['matrix', 'bridge'].includes(data.transport))
+        return error(400, 'Unknown transport')
+      const fresh = action === 'import' || (action === 'open' && data.space === undefined)
+      if (fresh ? (data.transport ?? transport) === 'matrix' : isMatrixSpace(data.space)) {
+        if (!native) return error(503, 'Matrix unavailable')
+        return native(request, action, data)
+      }
       let workspace
       if (action === 'import') {
         let imported
@@ -131,6 +151,7 @@ export async function createLab({
           space,
           engine,
           database: engines[engine],
+          transport: 'bridge',
           serverName: domain(home(space)),
         })
       if (action === 'session') {
@@ -166,6 +187,7 @@ export async function createLab({
       (method === 'POST' && route === 'logout')
     if (!allowed) return error(403, 'Only the demo operations are available')
     const space = request.headers.get('x-lab-id')
+    if (isMatrixSpace(space) && native) return native(request)
     const workspace = request.headers.has('authorization') && (await load(space))
     if (!workspace) return empty.handle(request)
     return instance(workspace.data).handle(request)

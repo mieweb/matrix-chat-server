@@ -71,6 +71,8 @@ if (import.meta.main) {
   })
   await startHosts({
     sqlite: new DatabaseSync(process.env.MATRIX_LAB_SQLITE),
+    honoPort: Number(process.env.MATRIX_HONO_PORT ?? 4191),
+    fastifyPort: Number(process.env.MATRIX_FASTIFY_PORT ?? 4192),
     chimera: client.db().collection('matrix_preview'),
   })
 }

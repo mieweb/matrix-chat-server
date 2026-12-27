@@ -7,7 +7,11 @@ import { join } from 'node:path'
 const { chromium, expect: assertions } = createRequire(
   join(process.env.MIEWEB_UI_PATH, 'package.json'),
 )('@playwright/test')
-const expect = assertions.configure({ timeout: 25000 })
+const expect = assertions.configure({ timeout: 45000 })
+const bridge = process.env.MATRIX_TEST_BRIDGE === '1'
+const transport = bridge ? 'bridge' : 'matrix'
+const search = bridge ? '?transport=bridge' : ''
+const servers = new Map()
 const output = process.argv[2]
 const origin = (engine) => 'https://superchat-' + engine + '.os.mieweb.org'
 const button = (p, name) => p.getByRole('button', { name, exact: true })
@@ -23,7 +27,7 @@ async function device() {
     viewport: { width: 1290, height: 960 },
     permissions: ['clipboard-read', 'clipboard-write'],
   })
-  page.setDefaultTimeout(25000)
+  page.setDefaultTimeout(120000)
   page.on('pageerror', () => failures.push('browser error'))
   page.on('response', (r) => {
     if (r.status() >= 400) failures.push('HTTP ' + r.status())
@@ -31,11 +35,14 @@ async function device() {
   return page
 }
 async function ready(page, engine, actor) {
-  await expect(page.getByText('Connected', { exact: true })).toBeVisible()
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 120000 })
   await expect(picker(page, 'Backend')).toHaveValue(engine)
   await expect(picker(page, 'Act as')).toHaveValue(actor)
   assert.equal(new URL(page.url()).origin, origin(engine))
-  assert.equal(new URL(page.url()).search, '')
+  assert.equal(new URL(page.url()).search, search)
+  await expect(page.locator('.d-brand small')).toHaveText(
+    bridge ? 'Private bridge' : 'Matrix federation',
+  )
   assert.match(hash(page), /^#[a-f0-9]{32}\/![^/]+$/)
 }
 async function capture(page, name) {
@@ -58,41 +65,89 @@ async function inspect(page) {
   assert.equal(data.engine, 'meteor')
   assert.equal(data.database, 'MongoDB')
   assert.equal(data.actor, 'sam')
+  assert.equal(data.transport, transport)
+  if (!bridge) {
+    assert.equal(data.serverName, servers.get('meteor'))
+    assert.ok(data.actorMxid.endsWith(':' + servers.get('meteor')))
+  }
   assert.equal(data.roomId, hash(page).split('/')[1])
   assert.equal(data.messages.length, 6)
   const [question, answer] = data.messages
   assert.ok(Date.parse(question.editedAt) > Date.parse(question.time))
+  if (!bridge) {
+    assert.equal(answer.participantId, data.actorMxid)
+    assert.ok(question.participantId.endsWith(':' + servers.get('fastify')))
+  }
   assert.ok(question.metadata.revisionId !== question.id)
   assert.equal(answer.metadata.context[0].revision_id, question.id)
   assert.equal(answer.metadata.reviewedContext[0].revision_id, question.metadata.revisionId)
-  return data.messages
+  // An import deliberately mints a fresh MXID for each synthetic participant.
+  // Compare the stable actor IDs from each workspace, not hashed localparts.
+  const space = hash(page).slice(1, 33)
+  const workspace = await page.evaluate(async (space) => {
+    const response = await fetch('/matrix/api/open', {
+      method: 'POST',
+      redirect: 'error',
+      credentials: 'omit',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ space }),
+    })
+    if (response.status !== 200) throw new Error('Could not verify the participant list')
+    return response.json()
+  }, space)
+  assert.equal(workspace.space, space)
+  assert.equal(workspace.transport, transport)
+  assert.equal(workspace.serverName, data.serverName)
+  const { people } = workspace.rooms.find((room) => room.id === data.roomId)
+  return data.messages.map((message) => {
+    const actorId = bridge
+      ? message.participantId.split(':')[0].slice(1)
+      : people.find((p) => p.mxid === message.participantId)?.id
+    assert.ok(people.some((p) => p.id === actorId))
+    return { ...message, actorId }
+  })
 }
 
 try {
   if (output) await mkdir(output, { recursive: true })
   const sam = await device()
-  await sam.goto(origin('hono') + '/matrix/')
+  await sam.goto(origin('hono') + '/matrix/' + search)
   await ready(sam, 'hono', 'sam')
   await expect(sam.locator('.d-toolbar h1')).toHaveText('Coffee after standup')
   const room = hash(sam)
+  const samId = await picker(sam, 'Act as').getAttribute('title')
+  if (!bridge) assert.match(samId, /^@[^:]+:.+$/)
   await expect(row(sam, 1)).toContainText('Needs review')
   await expect(row(sam, 4)).not.toContainText('Needs review')
   await capture(sam, 'hono-coffee')
 
   phase = 'copy an Alex invitation on Fastify'
   await button(sam, 'Chat tools').click()
+  await expect(
+    sam
+      .getByRole('dialog')
+      .getByRole('link', { name: bridge ? 'Try Matrix federation' : 'Try the private bridge' }),
+  ).toHaveAttribute('href', bridge ? '/matrix/' : '/matrix/?transport=bridge')
   await picker(sam, 'Guest role').selectOption('alex')
   await picker(sam, 'Guest backend').selectOption('fastify')
   await capture(sam, 'hono-invitation')
   await button(sam, 'Copy invitation').click()
   await expect(button(sam, 'Copy invitation')).toContainText('Copied')
   const invite = await sam.evaluate(() => navigator.clipboard.readText())
-  assert.equal(invite, origin('fastify') + '/matrix/?as=alex' + room)
+  const expectedInvite = new URL('/matrix/' + search, origin('fastify'))
+  expectedInvite.searchParams.set('as', 'alex')
+  expectedInvite.hash = room
+  assert.equal(invite, expectedInvite.href)
   await button(sam, 'Close tools').click()
   const alex = await device()
   await alex.goto(invite)
   await ready(alex, 'fastify', 'alex')
   assert.equal(hash(alex), room)
+  if (!bridge) {
+    const alexId = await picker(alex, 'Act as').getAttribute('title')
+    assert.match(alexId, /^@[^:]+:.+$/)
+    assert.notEqual(alexId, samId)
+  }
   await expect(button(alex, 'Reconfirm')).toHaveCount(0)
 
   phase = 'receive a Fastify edit in Hono'
@@ -112,6 +167,7 @@ try {
   ])
   await ready(sam, 'meteor', 'sam')
   assert.equal(hash(sam), room)
+  if (!bridge) await expect(picker(sam, 'Act as')).toHaveAttribute('title', samId)
   await expect(row(sam, 0)).toContainText(replacement)
   await button(row(sam, 1), 'Reconfirm').click()
   await expect(row(alex, 1)).toContainText('Reconfirmed')
@@ -130,12 +186,25 @@ try {
   await expect(button(sam, 'Reconfirm all (5)')).toBeVisible()
   const original = hash(sam)
   await button(sam, 'Chat tools').click()
-  await button(sam, 'Compare all').click()
+  const [comparison] = await Promise.all([
+    sam.waitForResponse((response) => new URL(response.url()).pathname === '/matrix/api/compare'),
+    button(sam, 'Compare all').click(),
+  ])
+  assert.ok(comparison.ok())
+  if (!bridge) {
+    for (const entry of (await comparison.json()).results) {
+      assert.ok(entry.serverName && entry.match)
+      servers.set(entry.engine, entry.serverName)
+    }
+    assert.equal(new Set(servers.values()).size, 3)
+  }
   const results = sam.getByRole('dialog').getByRole('listitem')
   await expect(results).toHaveCount(3)
   for (const db of ['SQLite', 'ChimeraDB', 'MongoDB']) {
     await expect(results.filter({ hasText: db })).toContainText('Matches')
   }
+  for (const name of servers.values())
+    await expect(results.filter({ hasText: name })).toContainText('Matches')
   await capture(sam, 'compare-all')
 
   phase = 'inspect event references and download a portable archive'
@@ -173,19 +242,15 @@ try {
   await button(sam, 'Chat tools').click()
   const after = await inspect(sam)
   const describe = (rows) =>
-    rows.map((r) => [
-      r.participantId.split(':')[0],
-      r.text,
-      r.revisions.map((v) => v.text),
-      r.metadata.review,
-    ])
+    rows.map((r) => [r.actorId, r.text, r.revisions.map((v) => v.text), r.metadata.review])
   assert.deepEqual(describe(after), describe(before))
   assert.ok(after.every((row) => !before.some((old) => old.id === row.id)))
   await button(sam, 'Close tools').click()
   await capture(sam, 'meteor-imported')
   assert.equal(failures.length, 0)
   console.log(
-    'Three database matches, live inspector, JSON export and independent reimport passed.',
+    transport,
+    'three host matches, live inspector, JSON export and independent reimport passed.',
   )
 } catch (error) {
   // Playwright errors can contain complete URLs, assertion values or share capabilities.

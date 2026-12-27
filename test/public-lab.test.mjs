@@ -23,6 +23,7 @@ async function cluster(t, capacity = 3) {
   const names = ['hono', 'fastify', 'meteor']
   for (const engine of names) {
     const handle = await createLab({
+      transport: 'bridge',
       engine,
       ports,
       secret,
@@ -166,4 +167,46 @@ test('reusing a capacity slot expires the old capability, its peer copy and its 
     (await lab('meteor', 'open', { space: replacement.space })).rooms,
     replacement.rooms,
   )
+})
+
+test('default Matrix mode never falls back to the private bridge on a homeserver outage', async () => {
+  // The second legacy transport can serve an explicit import even when every
+  // Matrix peer is offline. A default import must fail closed in that case.
+  const config = Object.fromEntries(
+    ['hono', 'fastify', 'meteor'].map((engine) => [
+      engine,
+      {
+        serverName: engine + '.example.test',
+        baseUrl: 'http://127.0.0.1:1',
+        asToken: 'unused',
+      },
+    ]),
+  )
+  const handle = await createLab({
+    engine: 'hono',
+    samples: [],
+    config,
+    storage: createMemoryStorage(),
+  })
+  const send = (body) =>
+    handle(
+      new Request('http://local/matrix/api/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    )
+  assert.equal((await send({ archive })).status, 503)
+  assert.equal((await send({ archive, transport: 'other' })).status, 400)
+  const legacy = await send({ archive, transport: 'bridge' })
+  assert.equal(legacy.status, 200)
+  const { transport, space } = await legacy.json()
+  assert.equal(transport, 'bridge')
+  const shared = await handle(
+    new Request('http://local/matrix/api/open', {
+      method: 'POST',
+      body: JSON.stringify({ space }),
+    }),
+  )
+  assert.equal((await shared.json()).transport, 'bridge')
 })

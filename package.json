@@ -20,6 +20,10 @@
     "./revisions": {
       "types": "./dist/revisions.d.ts",
       "import": "./dist/revisions.js"
+    },
+    "./application-service": {
+      "types": "./dist/application-service.d.ts",
+      "import": "./dist/application-service.js"
     }
   },
   "files": [

@@ -11,7 +11,14 @@ export function draftContext(messages) {
   return root ? contextFor(messages, root.id) : []
 }
 
-export async function openLab() {
+export const labPath = (transport) =>
+  transport === 'bridge' ? '/matrix/?transport=bridge' : '/matrix/'
+
+// A shared workspace selects its own transport. Only new workspaces can opt
+// into the private test bridge. Never retry a failed Matrix request on it.
+const newWorkspace = (transport) => (transport === 'bridge' ? { transport } : {})
+
+export async function openLab(requestedTransport) {
   if (!/^\/matrix\/?$/.test(location.pathname)) return (await fetch('/demo')).json()
   const link = /^#([a-f0-9]{32})\/([^/]+)$/.exec(location.hash)
   if (location.hash && !link) throw new Error('Invalid room link')
@@ -19,7 +26,7 @@ export async function openLab() {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     credentials: 'omit',
-    body: JSON.stringify(link ? { space: link[1] } : {}),
+    body: JSON.stringify(link ? { space: link[1] } : newWorkspace(requestedTransport)),
   })
   if (!response.ok) throw new Error('Workspace unavailable')
   const data = await response.json()
@@ -36,7 +43,7 @@ export async function connect(roomId, actor, signal, space) {
     credentials: 'omit',
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ actor, space }),
+    body: JSON.stringify({ actor, space, roomId }),
     signal,
   })
   if (!login.ok) throw new Error('Role unavailable')
@@ -75,6 +82,7 @@ export async function connect(roomId, actor, signal, space) {
         room + '/messages?dir=f&limit=100&from=' + encodeURIComponent(from),
       )
       events.push(...page.chunk)
+      if (page.end === from) throw new Error('Room history did not advance')
       from = page.end
     } while (from)
     return projectTimeline(roomId, events)
@@ -89,16 +97,16 @@ export async function connect(roomId, actor, signal, space) {
           const path = cursor ? 'sync?timeout=10000&since=' + encodeURIComponent(cursor) : 'sync'
           const result = await api('GET', path)
           const reset = result['org.mieweb.superchat.reset'] === true
-          const page = result.rooms.join[roomId]?.timeline
+          const left = result.rooms?.leave?.[roomId]
+          const page = result.rooms?.join?.[roomId]?.timeline
           if (
             reset ||
-            result.rooms.leave[roomId] ||
+            left ||
             page?.limited ||
             page?.events.some((e) => e.type === 'm.room.redaction')
           )
             update(null)
-          if (result.rooms.leave[roomId] || ((!cursor || reset) && !page))
-            throw new Error('Room unavailable')
+          if (left || ((!cursor || reset) && !page)) throw new Error('Room unavailable')
           // A long poll can time out or change only a different room.
           if (!page) {
             cursor = result.next_batch
@@ -144,7 +152,7 @@ export async function connect(roomId, actor, signal, space) {
   }
 }
 
-export async function archiveRequest(action, space, roomId, file, signal) {
+export async function archiveRequest(action, { space, transport }, roomId, file, signal) {
   const maxBytes = 1024 * 1024
   const tooBig = 'Choose a smaller archive. The upload limit is 1 MiB including the JSON wrapper.'
   let body = JSON.stringify({ space, roomId })
@@ -157,7 +165,7 @@ export async function archiveRequest(action, space, roomId, file, signal) {
       throw new Error('Could not read the file. Choose a valid JSON archive.')
     }
     if (archive?.schema !== 'superchat/v1') throw new Error('Choose a superchat/v1 JSON archive.')
-    body = JSON.stringify({ archive })
+    body = JSON.stringify({ archive, ...newWorkspace(transport) })
     if (new TextEncoder().encode(body).length > maxBytes) throw new Error(tooBig)
   }
   const response = await fetch('/matrix/api/' + action, {

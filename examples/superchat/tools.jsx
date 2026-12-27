@@ -1,12 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, Download, Files, Link2, SlidersHorizontal, Upload, X } from 'lucide-react'
-import { archiveRequest } from './client.mjs'
+import { archiveRequest, labPath } from './client.mjs'
 
 const names = { hono: 'Hono', fastify: 'Fastify', meteor: 'Meteor' }
 export const guestFor = (room, actor) => room.people.find((p) => p.id !== actor) ?? room.people[0]
 
+export function TransportLink({ transport }) {
+  const bridge = transport === 'bridge'
+  return (
+    <a className="d-link" href={labPath(bridge ? 'matrix' : 'bridge')}>
+      {bridge ? 'Try Matrix federation' : 'Try the private bridge'}
+    </a>
+  )
+}
+
 function roomUrl(lab, room, actor, engine) {
-  const url = new URL('/matrix/', location.origin)
+  const url = new URL(labPath(lab.transport), location.origin)
   // Only send workspace links to the three established demo hosts.
   if (Object.hasOwn(names, engine) && engine !== lab.engine) {
     url.host = 'superchat-' + engine + '.os.mieweb.org'
@@ -87,6 +96,7 @@ function download(archive) {
 }
 
 function Dialog({ lab, room, actor, messages, close }) {
+  const federated = lab.transport === 'matrix'
   const dialog = useRef(null)
   const input = useRef(null)
   const [guest, setGuest] = useState(() => guestFor(room, actor))
@@ -108,7 +118,7 @@ function Dialog({ lab, room, actor, messages, close }) {
     const controller = new AbortController()
     request.current = controller
     try {
-      const result = await archiveRequest(action, lab.space, room.id, file, controller.signal)
+      const result = await archiveRequest(action, lab, room.id, file, controller.signal)
       if (controller.signal.aborted) return
       if (action === 'export') download(result)
       if (action === 'compare') setComparison({ messages, results: result.results })
@@ -132,9 +142,26 @@ function Dialog({ lab, room, actor, messages, close }) {
           <X size={17} />
         </button>
       </header>
-      <p>
-        {room.title} · {names[lab.engine]} · {lab.database}
-      </p>
+      <p>{room.title}</p>
+      <div className="d-route">
+        <strong>{federated ? 'Matrix federation' : 'Private bridge'}</strong>
+        <span>
+          {names[lab.engine]} app · {lab.database}
+        </span>
+        <p>
+          {federated ? (
+            <>
+              Reading room history from Synapse on <bdi>{lab.serverName}</bdi>. Each role keeps its
+              Matrix ID when you switch backends.
+            </>
+          ) : (
+            <>
+              The original backend manages the shared room on <bdi>{lab.serverName}</bdi> and copies
+              it to the other backends.
+            </>
+          )}
+        </p>
+      </div>
       <h3>Invite someone</h3>
       <div className="d-controls">
         <label>
@@ -155,7 +182,7 @@ function Dialog({ lab, room, actor, messages, close }) {
       </div>
       <p>The link opens this room with a starting role. Anyone with the link can switch roles.</p>
 
-      <h3>Chat archive</h3>
+      <h3>Archive and comparison</h3>
       <div className="d-controls">
         <button disabled={!!busy} onClick={() => run('export')}>
           <Download size={15} />
@@ -183,6 +210,11 @@ function Dialog({ lab, room, actor, messages, close }) {
         </button>
       </div>
       <p>Import opens a new copy from a superchat/v1 JSON file. Use synthetic messages only.</p>
+      <p>
+        {federated
+          ? 'Compare all checks the event IDs, edits and reconfirmations on each homeserver.'
+          : 'Compare all replays the archive on each database and checks the sequence of actions.'}
+      </p>
       {busy && <p role="status">Working…</p>}
       {error && (
         <p className="d-error" role="alert">
@@ -194,7 +226,10 @@ function Dialog({ lab, room, actor, messages, close }) {
           <ul className="d-replies" aria-live="polite">
             {comparison.results.map((r) => (
               <li key={r.engine}>
-                {names[r.engine]} · {r.database}
+                <span>
+                  {names[r.engine]} · {r.database}
+                  {federated && <small>{r.serverName}</small>}
+                </span>
                 <span className={'d-state ' + (r.match ? 'reconfirmed' : 'needs_review')}>
                   {r.match ? 'Matches' : 'Different'}
                 </span>
@@ -212,9 +247,11 @@ function Dialog({ lab, room, actor, messages, close }) {
             {
               engine: lab.engine,
               database: lab.database,
+              transport: lab.transport,
               serverName: lab.serverName,
               roomId: room.id,
               actor,
+              actorMxid: room.people.find((p) => p.id === actor)?.mxid,
               messages,
             },
             null,
@@ -222,6 +259,9 @@ function Dialog({ lab, room, actor, messages, close }) {
           )}
         </pre>
       </details>
+      <footer>
+        <TransportLink transport={lab.transport} /> with fresh samples.
+      </footer>
     </dialog>
   )
 }
