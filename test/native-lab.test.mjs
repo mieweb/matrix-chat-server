@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempDisposableSync, copyFileSync } from 'node:fs'
+import { randomInt } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createMemoryStorage } from '../dist/index.js'
+import { createLab } from '../examples/public-lab/lab.mjs'
+import { loadNativeConfig } from '../examples/public-lab/native/config.mjs'
+import { call, setupPath, clientPath } from '../examples/public-lab/native/https.mjs'
+import { delivery } from '../examples/public-lab/native/delivery.mjs'
+
+test('a lab peer needs the approved certificate to bootstrap or select a role', async (t) => {
+  const dir = mkdtempDisposableSync(join(tmpdir(), 'lab-native-'))
+  t.after(() => dir.remove())
+  const root = join(dir.path, 'config')
+  const script = 'examples/public-lab/native/config.mjs'
+  const port = String(randomInt(22000, 41000))
+  execFileSync(process.execPath, [script, root, port])
+  const config = loadNativeConfig('hono', root)
+  // Ask the OS for an ephemeral test listener. No fixed port is required.
+  config.port = 0
+  const { listen } = await import('../examples/public-lab/native/https.mjs')
+  const server = await listen(config, {
+    setup: () => ({ ok: true }),
+    client: () => Response.json({ ok: true }),
+  })
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const caller = loadNativeConfig('meteor', root)
+  caller.peers.hono.baseUrl = 'https://127.0.0.1:' + server.address().port
+  for (const [path, options] of [
+    [setupPath, { method: 'PUT', body: {} }],
+    [clientPath + 'sync', { method: 'GET' }],
+  ]) {
+    assert.deepEqual(await call(caller, 'hono', path, options), { ok: true })
+    await assert.rejects(call({ ...caller, https: {} }, 'hono', path, options), { status: 403 })
+    await assert.rejects(call({ ...caller, https: config.https }, 'hono', path, options), {
+      status: 403,
+    })
+  }
+  const handle = await createLab({
+    engine: 'hono',
+    storage: createMemoryStorage(),
+    config,
+    samples: [],
+  })
+  t.after(handle.close)
+  async function post(action, body) {
+    return handle(
+      new Request('http://local/matrix/api/' + action, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    )
+  }
+  assert.equal((await post('open', { space: '12f' + '0'.repeat(29) })).status, 404)
+  assert.equal((await post('open', { transport: 'bridge' })).status, 404)
+  assert.equal((await post('internal', {})).status, 404)
+  copyFileSync(join(root, 'meteor.signing.pem'), join(root, 'hono.signing.pem'))
+  assert.throws(() => loadNativeConfig('hono', root), /identity mismatch/)
+})
+
+test('restart retries a still-leased send without a further client write', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100000 })
+  const attempts = []
+  const runtime = (scope) => ({
+    federation: {
+      flush: async (destination) => {
+        attempts.push([scope, destination, Date.now()])
+        return 0
+      },
+    },
+  })
+  const worker = delivery(createMemoryStorage(), runtime, ['A', 'B'])
+  await worker.register('active', Date.now() + 60000)
+  await worker.register('stale', Date.now() + 100)
+  t.mock.timers.tick(101)
+  await worker.resume()
+  t.mock.timers.tick(1)
+  await Promise.resolve()
+  assert.deepEqual(
+    attempts.map((a) => a.slice(0, 2)),
+    [
+      ['active', 'A'],
+      ['active', 'B'],
+    ],
+  )
+  t.mock.timers.tick(31001)
+  await Promise.resolve()
+  assert.equal(attempts.length, 4)
+  assert.ok(attempts[2][2] - attempts[0][2] >= 30000)
+  worker.close()
+})

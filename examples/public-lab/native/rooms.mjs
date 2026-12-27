@@ -1,0 +1,256 @@
+import { randomBytes } from 'node:crypto'
+import { createMatrixServer } from '@mieweb/matrix-chat-server'
+import { validateArchive } from '../../replay/archive.mjs'
+import { names } from '../engines.mjs'
+import { hash, home, lifetime, replay, samplesFor } from '../scenarios.mjs'
+import { call, clientPath, listen, setupPath } from './https.mjs'
+import { delivery } from './delivery.mjs'
+
+const missing = () => Object.assign(Error('Unknown workspace'), { status: 404 })
+const namespace = (scope) => 'native/' + scope + '/'
+const catalog = (scope) => namespace(scope) + 'directory'
+const route = (id) => 'native/room/' + hash(id)
+const viewer = (scope) => 'sc_view_' + scope.slice(0, 32)
+const persona = (scope, id) => 'sc_user_' + hash(scope + '/' + id).slice(0, 32)
+const json = async (res) => {
+  if (!res.ok) throw Object.assign(Error('Native request failed'), { status: res.status })
+  return res.json()
+}
+
+// Each application uses its own host storage, signing identity and HTTPS
+// endpoint. Workspace scoping keeps one anonymous lab's limits and positions
+// independent of another's. The invitation itself is never a database key.
+export async function nativeRooms(config, engine, storage) {
+  const { serverName, signer, peers: hosts } = config
+  const partners = names.filter((n) => n !== engine)
+  const peers = partners.map((n) => hosts[n])
+  const federation = { signer, peers, rooms: true }
+  const identity = {
+    authenticate: (id) => ({ id }),
+    isActive: (id) => /^sc_(view|user)_[a-f0-9]{32}$/.test(id),
+  }
+  const root = createMatrixServer({ serverName, identity, storage, federation })
+  await root.federation.ready()
+  const instances = new Map()
+  const tokens = new Map()
+  const binding = serverName + '/federation/identity'
+  function runtime(scope, expires) {
+    if (!/^[a-f0-9]{64}$/.test(scope) || !(expires > Date.now())) throw missing()
+    if (!instances.has(scope)) {
+      const key = (k) => (k === binding ? k : namespace(scope) + k)
+      const scoped = {
+        read: (k) => storage.read(key(k)),
+        compareAndSwap: (k, v, data) => storage.compareAndSwap(key(k), v, data),
+      }
+      if (instances.size >= 128) instances.delete(instances.keys().next().value)
+      instances.set(
+        scope,
+        createMatrixServer({ serverName, identity, storage: scoped, federation }),
+      )
+    }
+    return instances.get(scope)
+  }
+  const worker = delivery(
+    storage,
+    runtime,
+    peers.map((p) => p.serverName),
+  )
+  async function directory(scope) {
+    const row = await storage.read(catalog(scope))
+    if (!row) return
+    const workspace = JSON.parse(row.data)
+    return workspace.expires > Date.now() ? workspace : undefined
+  }
+  async function open(space) {
+    const data = await directory(hash(space))
+    if (data && data.rooms.length === data.rooms[0]?.total) return { space, rooms: data.rooms }
+  }
+  const mxid = (local, name) => '@' + local + ':' + hosts[name].serverName
+  function participants(scope, room) {
+    return [
+      ...names.map((name) => mxid(viewer(scope), name)),
+      ...room.people.map((p) => mxid(persona(scope, p.id), home(p.id))),
+    ]
+  }
+
+  // Only the pinned lab hosts may coordinate synthetic account approvals.
+  // The setup path contains signed state only. No timeline or session is copied.
+  async function setup({ scope, room, state, action }) {
+    if (
+      !room ||
+      !Array.isArray(room.people) ||
+      !Array.isArray(state) ||
+      !state.length ||
+      room.id !== state[0]?.room_id ||
+      !Number.isSafeInteger(room.expires) ||
+      room.expires > Date.now() + lifetime + 60000 ||
+      !room.people.every((p) => mxid(persona(scope, p.id), home(p.id)) === p.mxid)
+    )
+      throw missing()
+    const ids = participants(scope, room)
+    const proposed = state.filter((e) => e.type === 'm.room.member').map((e) => e.state_key)
+    if (
+      proposed.some((user) => !ids.includes(user)) ||
+      ids.some((user) => !proposed.includes(user))
+    )
+      throw missing()
+    const api = runtime(scope, room.expires).federation.rooms
+    if (action === 'join') {
+      for (const user of ids) {
+        if (user.endsWith(':' + serverName) && user !== state[0].sender)
+          state = await api.join(state, user)
+      }
+      return { state }
+    }
+    if (action !== 'install') throw missing()
+    await worker.register(scope, room.expires)
+    await api.install(state)
+    const key = route(room.id)
+    const record = JSON.stringify({ scope, expires: room.expires })
+    if (
+      !(await storage.compareAndSwap(key, 0, record)) &&
+      (await storage.read(key))?.data !== record
+    )
+      throw missing()
+    for (let i = 0; i < 16; i++) {
+      const row = await storage.read(catalog(scope))
+      const current = row ? JSON.parse(row.data) : { rooms: [], expires: room.expires }
+      if (current.expires !== room.expires) throw missing()
+      if (current.rooms.some((r) => r.id === room.id)) return {}
+      current.rooms.push(room)
+      current.rooms.sort((a, b) => a.index - b.index)
+      if (await storage.compareAndSwap(catalog(scope), row?.version ?? 0, JSON.stringify(current)))
+        return {}
+    }
+    throw Error('Concurrent workspace setup')
+  }
+
+  async function matrix(request) {
+    const path = new URL(request.url).pathname
+    if (!path.startsWith('/_matrix/federation/v1/send/')) return root.handle(request)
+    // Resolve an existing room by its opaque ID. The package still authenticates
+    // the untouched request and verifies every signed event against its history.
+    const body = await request.clone().json()
+    const id = body?.pdus?.[0]?.room_id
+    if (
+      typeof id !== 'string' ||
+      !Array.isArray(body.pdus) ||
+      body.pdus.some((p) => p?.room_id !== id)
+    )
+      throw missing()
+    const row = await storage.read(route(id))
+    if (!row) throw missing()
+    const { scope, expires } = JSON.parse(row.data)
+    return runtime(scope, expires).handle(request)
+  }
+
+  // A trusted lab front end may pick a synthetic role. Its owning application
+  // exchanges that role for a local session and performs the Matrix client call.
+  async function client(request) {
+    const path = new URL(request.url).pathname.slice(clientPath.length)
+    const allowed =
+      request.method === 'GET'
+        ? /^(sync|rooms\/[^/]+\/(members|messages|event\/[^/]+))$/.test(path)
+        : request.method === 'PUT' &&
+          /^rooms\/[^/]+\/(send\/(m\.room\.message|org\.mieweb\.superchat\.reconfirm)|redact\/[^/]+)\/[^/]+$/.test(
+            path,
+          )
+    if (!allowed) throw missing()
+    const scope = request.headers.get('x-demo-scope')
+    const id = request.headers.get('x-demo-user')
+    if (!/^[a-f0-9]{64}$/.test(scope)) throw missing()
+    const data = await directory(scope)
+    if (
+      !data ||
+      (id !== viewer(scope) &&
+        !data.rooms.some((r) => r.people.some((p) => p.mxid === mxid(id, engine))))
+    )
+      throw missing()
+    const chat = runtime(scope, data.expires)
+    const key = scope + '/' + id
+    let session = tokens.get(key)
+    if (!session || session.until <= Date.now()) {
+      const { access_token, expires_in_ms } = await chat.exchange(id)
+      session = { token: access_token, until: Date.now() + expires_in_ms - 30000 }
+      if (tokens.size >= 2048) tokens.delete(tokens.keys().next().value)
+      tokens.set(key, session)
+    }
+    request.headers.set('authorization', 'Bearer ' + session.token)
+    const res = await chat.handle(request)
+    if (request.method === 'PUT' && res.ok) worker.schedule(scope, data.expires)
+    return res
+  }
+  function user(space, name, id) {
+    const scope = hash(space)
+    return {
+      userId: mxid(id, name),
+      async request(method, parts, { query, body, signal } = {}) {
+        const path =
+          clientPath +
+          parts.map(encodeURIComponent).join('/') +
+          (query ? '?' + new URLSearchParams(query) : '')
+        const headers = { 'x-demo-scope': scope, 'x-demo-user': id }
+        if (name !== engine) return call(config, name, path, { method, headers, body, signal })
+        const request = new Request('https://local' + path, {
+          method,
+          headers,
+          body: JSON.stringify(body),
+          signal,
+        })
+        return json(await client(request))
+      },
+    }
+  }
+  const reader = (space, name = engine) => user(space, name, viewer(hash(space)))
+  const actor = (space, id) => user(space, home(id), persona(hash(space), id))
+  async function create(samples, input) {
+    const sources = input ? [input] : samplesFor(samples)
+    const spaces = sources.map(validateArchive)
+    const nonce = randomBytes(16).toString('hex')
+    const space = nonce.slice(0, 2) + 'f' + nonce.slice(3)
+    const scope = hash(space)
+    const expires = Date.now() + lifetime
+    const local = reader(space)
+    const observers = partners.map((n) => reader(space, n))
+    const api = runtime(scope, expires).federation.rooms
+    async function provision({ title, participants: people, actions }, index) {
+      const users = new Map(people.map((p) => [p.id, actor(space, p.id)]))
+      const info = {
+        index,
+        title,
+        people: people.map((p) => ({ ...p, mxid: users.get(p.id).userId })),
+        expires,
+        total: spaces.length,
+      }
+      const invites = participants(scope, info).filter((id) => id !== local.userId)
+      let state = await api.create(local.userId, invites)
+      const room = { id: state[0].room_id, ...info }
+      const coordinate = (name, action) => {
+        const body = { scope, room, state, action }
+        return name === engine
+          ? setup(body)
+          : call(config, name, setupPath, { method: 'PUT', body })
+      }
+      for (const name of names) state = (await coordinate(name, 'join')).state
+      await Promise.all(names.map((n) => coordinate(n, 'install')))
+      const { late, ordinary } = input ? {} : sources[index]
+      await replay({ id: room.id, actions, users, late, ordinary, local, observers })
+      return room
+    }
+    const rooms = []
+    for (let i = 0; i < spaces.length; i += 2) {
+      rooms.push(
+        ...(await Promise.all(spaces.slice(i, i + 2).map((sample, j) => provision(sample, i + j)))),
+      )
+    }
+    return { space, rooms }
+  }
+  const server = await listen(config, { setup, client, matrix })
+  await worker.resume()
+  const close = () => {
+    worker.close()
+    server.closeAllConnections()
+    server.close()
+  }
+  return { create, open, serverName, reader, actor, hosts, implementation: 'typescript', close }
+}
