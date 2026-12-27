@@ -1,7 +1,8 @@
 # Upgrade and restore a local pilot
 
-Use synthetic conversations in an isolated installation. Federation, server signing
-and end-to-end encryption are unavailable. There is no signing key to restore.
+Use synthetic conversations in an isolated installation. The offline drill
+verifies the host's signing identity before it returns a usable server.
+Federation, Matrix request signing and end-to-end encryption remain disabled.
 The host supplies accounts, access policy and push delivery. This pilot has no
 production release approval. See [compatibility](compatibility.md) and the
 [storage adapters](storage.md).
@@ -51,8 +52,36 @@ conditional write as the edit. Historical edits do not trigger retrospective
 pushes. Keep the exact `serverName` and check headroom under the pilot's
 8 MiB limit for the combined room record.
 
+## Check the host signing identity offline
+
+The [example host](../examples/recovery/verified-host.mjs) checks one synthetic
+Ed25519 signing identity on every start. The operator supplies the expected
+server name, key ID, trusted public key and a signing callback. During a
+fresh installation, `initialize: true` writes only the public binding to
+`<serverName>/signing-identity`. The normal startup path never creates or
+replaces a missing binding. Use the initialization option only before the
+first room exists and while other writers are stopped.
+
+Restore the key through the host's separate key backup procedure. Keep the
+trusted public record independent of the recovered database. The host signs
+a fresh local challenge and the example verifies the signature using that
+public key. A missing binding, different server name, key mismatch, unavailable
+signer or replayed signature stops startup. Keep traffic and workers paused
+and recover the original identity before retrying. Generating a replacement
+key would create a different identity.
+
+The test generates a temporary key pair with [Node crypto](https://nodejs.org/docs/latest-v24.x/api/crypto.html)
+and restores the private key from an encrypted PKCS #8 backup in memory.
+The key and passphrase stay outside the Matrix database and logs. The helper
+is a standalone example. It does not add key management to the npm package,
+sign Matrix events, select production key custody or exercise a remote peer.
+Key rotation and [federation key distribution](https://spec.matrix.org/v1.20/server-server-api/#retrieving-server-keys)
+require separate review.
+
 ## Verify the copy and roll back safely
 
+- [ ] With the example host, verify the original signing identity before
+      opening chat or running a delivery worker.
 - [ ] Check authorized history, event IDs, timestamps and incremental sync from
       a saved cursor. Retry a send with the original device, endpoint and
       transaction ID. It must return the same event ID.
@@ -84,8 +113,8 @@ node --test test/recovery.test.mjs
 
 The SQLite case backs up a database in WAL mode. Each document case copies
 the same records between three uniquely named collections in one test database,
-verifies both copies and drops the collections afterward. All three cases load
-the pre-notice format and check the restored device, retired ID, history,
-transaction retry, sync and pending delivery. These tests do not exercise managed backup
+verifies both copies and drops the collections afterward. All three cases start
+a fresh host, load the pre-notice format and check the restored signer, device,
+retired ID, history, transaction retry, sync and pending delivery. These tests do not exercise managed backup
 services, off-host recovery or production deployments. Rehearse the operator's
 procedures separately.
