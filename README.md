@@ -53,3 +53,7 @@ Use Node 24.5 or later and OpenSSL 3 for the [HTTPS interoperability test](docs/
 ## Mount on Hono
 
 The [Hono example](docs/hono.md) exchanges an existing authenticated request context and stores Matrix events in SQLite. The host controls persistence and scheduling. A serverless instance needs durable storage and a separate way to run pending deliveries.
+
+## Mount on Meteor
+
+The [Meteor example](examples/meteor/README.md) uses Meteor Accounts, a private MongoDB collection and the existing WebApp listener. Its disposable smoke test installs the same packed npm library and exchanges a verified DDP session for a Matrix device.
