@@ -19,7 +19,26 @@ export async function openRoom(profile, options) {
   }
   const makeServer = (federation) =>
     createMatrixServer({ serverName, storage, identity, federation })
-  const server = makeServer(false)
+  const local = makeServer(false)
+  const active = () => options.pairing?.server ?? local
+  db.exec(`CREATE TABLE IF NOT EXISTS shared_rooms (
+    id TEXT PRIMARY KEY, name TEXT, participant TEXT, peer TEXT, label TEXT
+  ) STRICT`)
+  const saveShared = db.prepare('INSERT OR REPLACE INTO shared_rooms VALUES (?,?,?,?,?)')
+  function onRoom({ id, name, userId, peerId, peerName }) {
+    saveShared.run(id, name, userId, peerId, peerName)
+  }
+  async function visibleRooms(token, user) {
+    const { joined_rooms } = await matrix(token, 'GET', 'joined_rooms')
+    return [
+      room,
+      ...db
+        .prepare('SELECT id, name FROM shared_rooms WHERE participant=?')
+        .all(user)
+        .filter((entry) => joined_rooms.includes(entry.id))
+        .map((entry) => ({ ...entry, shared: true })),
+    ]
+  }
   const invites = invitations()
   db.exec(`CREATE TABLE IF NOT EXISTS guest_access (
     credential TEXT PRIMARY KEY REFERENCES sessions(credential) ON DELETE CASCADE, room TEXT NOT NULL
@@ -27,7 +46,7 @@ export async function openRoom(profile, options) {
   const mxid = (id) => localUserId(id, serverName)
   const service = mxid(system)
   async function matrix(token, method, path, data) {
-    const response = await server.handle(
+    const response = await active().handle(
       new Request('http://local/_matrix/client/v3/' + path, {
         method,
         headers: { authorization: 'Bearer ' + token },
@@ -40,7 +59,7 @@ export async function openRoom(profile, options) {
   let admin
   async function getAdmin() {
     if (!admin || admin.expiry <= Date.now()) {
-      const auth = await server.exchange(system)
+      const auth = await active().exchange(system)
       admin = { token: auth.access_token, expiry: Date.now() + auth.expires_in_ms - 10000 }
     }
     return admin.token
@@ -83,7 +102,8 @@ export async function openRoom(profile, options) {
         id,
         name: id.endsWith(':' + serverName)
           ? (account.get(id.slice(1, id.indexOf(':')))?.name ?? id)
-          : id,
+          : (db.prepare('SELECT label FROM shared_rooms WHERE id=? AND peer=?').get(roomId, id)
+              ?.label ?? id),
       }))
   }
   function lookup(credential, guest = false) {
@@ -143,7 +163,7 @@ export async function openRoom(profile, options) {
       if (guest)
         db.prepare('INSERT INTO guest_access VALUES (?,?)').run(digest(credential), room.id)
     }
-    const auth = await server.exchange(id)
+    const auth = await active().exchange(id)
     const path = 'rooms/' + encodeURIComponent(room.id)
     const members = await people(await getAdmin(), room.id)
     if (!members.some((p) => p.id === auth.user_id)) {
@@ -159,7 +179,7 @@ export async function openRoom(profile, options) {
       ...auth,
       credential,
       room,
-      rooms: [room],
+      rooms: guest ? [room] : await visibleRooms(auth.access_token, auth.user_id),
       people: await people(auth.access_token, room.id),
     }
   }
@@ -169,7 +189,11 @@ export async function openRoom(profile, options) {
     access,
     logout,
     people,
-    server,
+    get server() {
+      return active()
+    },
+    makeServer,
+    onRoom,
     guestServer,
     copySession,
     invites,

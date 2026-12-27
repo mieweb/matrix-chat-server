@@ -18,6 +18,12 @@ export function routes(profile, host, options, guest = false) {
   return async (request, url) => {
     const { pathname, searchParams } = url
     const { method } = request
+    if (
+      guest &&
+      options.pairing &&
+      (pathname.startsWith('/_matrix/key/') || pathname.startsWith('/_matrix/federation/'))
+    )
+      return options.pairing.handle(request)
     if (guest && options.network.peerOnly) throw new UserError('Unknown endpoint.', 404)
     if (!guest && method === 'POST' && pathname === '/api/command') {
       if (bearer(request) !== profile.owner) throw new UserError('Owner access required.', 403)
