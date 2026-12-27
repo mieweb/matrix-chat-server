@@ -167,3 +167,37 @@ test('sync rechecks device revocation and host policy before exposing new activi
   await server().revokeUser('alice')
   assert.equal((await watched).errcode, 'M_UNKNOWN_TOKEN')
 })
+
+test('a restored room reloads missed edits and private notices without another write', async (t) => {
+  let permitted = true
+  const { login } = await host(t, () => ({ storage: createMemoryStorage() }), {
+    authorize: (user, { path }) => user !== 'sam' || path[0] !== 'rooms' || permitted,
+  })
+  const alice = await login('alice')
+  const sam = await login('sam')
+  const { room_id: id } = await alice('createRoom', { invite: ['@sam:' + name] })
+  await sam('join/' + encodeURIComponent(id), {})
+  const send = 'rooms/' + encodeURIComponent(id) + '/send/m.room.message/'
+  const { event_id } = await alice(send + 'first', text('Coffee?'))
+  await sam(send + 'reply', { ...text('Yes'), 'm.relates_to': { 'm.in_reply_to': { event_id } } })
+  const initial = await sam('sync')
+  permitted = false
+  const edit = await alice(send + 'changed', {
+    ...text('* Dinner?'),
+    'm.new_content': text('Dinner?'),
+    'm.relates_to': { rel_type: 'm.replace', event_id },
+  })
+  const hidden = await sam('sync?since=' + initial.next_batch)
+  assert.equal(hidden['org.mieweb.superchat.reset'], true)
+  assert.deepEqual(hidden.rooms.join, {})
+  assert.deepEqual(hidden.account_data.events, [])
+  assert.ok(!JSON.stringify(hidden).includes(id))
+  permitted = true
+  const recovered = await sam('sync?since=' + hidden.next_batch)
+  assert.equal(recovered['org.mieweb.superchat.reset'], true)
+  assert.equal(recovered.rooms.join[id].timeline.events.at(-1).event_id, edit.event_id)
+  assert.equal(recovered.account_data.events[0].content.edit_id, edit.event_id)
+  const repeat = await sam('sync?since=' + recovered.next_batch)
+  assert.deepEqual(repeat.rooms.join, {})
+  assert.deepEqual(repeat.account_data.events, [])
+})

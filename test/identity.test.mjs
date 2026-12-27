@@ -111,3 +111,20 @@ test('expired credentials fail without storing the bearer token in plaintext', a
   t.mock.timers.tick(device.expires_in_ms)
   assert.equal((await call(chat, device.access_token)).status, 401)
 })
+
+test('a stale activity check cannot mint a device across a revocation', async () => {
+  const config = options()
+  const checked = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  config.identity.isActive = () => {
+    checked.resolve()
+    return resume.promise
+  }
+  const chat = createMatrixServer(config)
+  const exchange = chat.exchange('sam')
+  await checked.promise
+  await chat.revokeUser('sam')
+  resume.resolve(true)
+  await assert.rejects(exchange, /Invalid or expired/)
+  assert.equal((await call(chat, (await chat.exchange('sam')).access_token)).status, 200)
+})
