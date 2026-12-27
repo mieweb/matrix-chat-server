@@ -1,10 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Check, History, MessagesSquare, Pencil, Trash2, X } from 'lucide-react'
+import { Check, History, MessagesSquare, Pencil, Trash2, X, RotateCcw } from 'lucide-react'
 import { SuperChat } from '@panel'
-import { connect, draftContext } from './client.mjs'
+import { CopyLink, guestFor, HostPicker, Tools } from './tools.jsx'
+import { connect, draftContext, openLab } from './client.mjs'
 
-const { rooms, serverName } = await (await fetch('/demo')).json()
+const lab = await openLab().catch(() => null)
+const { rooms, serverName, space, database } = lab ?? {}
+const fragment = space ? '#' + space + '/' : '#'
+const roleKey = space ? 'demo-actor-' + space : 'demo-actor'
+const currentRoom = () => rooms.find((r) => fragment + r.id === location.hash)
+function roleFor(room, id) {
+  return (
+    room.people.find((p) => p.id === id)?.id ??
+    room.people.find((p) => p.id === 'sam')?.id ??
+    room.people[0].id
+  )
+}
 const label = {
   needs_review: 'Needs review',
   current: 'Current',
@@ -22,7 +34,14 @@ const date = (value) =>
     second: '2-digit',
     fractionalSecondDigits: 3,
   })
-const mxid = (id) => '@' + id + ':' + serverName
+// The archive permits ASCII aliases with uppercase letters. Keep those distinct.
+function mxid(id) {
+  const local =
+    id === id.toLowerCase()
+      ? id
+      : '=' + Array.from(id, (c) => c.charCodeAt(0).toString(16)).join('')
+  return '@' + local + ':' + serverName
+}
 
 function Edit({ message, save, close, busy }) {
   const dialog = useRef(null)
@@ -138,7 +157,7 @@ function Conversation({ room, actor }) {
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    connect(room.id, actor, signal)
+    connect(room.id, actor, signal, space)
       .then((api) => {
         if (signal.aborted) return
         return api.watch((rows) => {
@@ -174,7 +193,9 @@ function Conversation({ room, actor }) {
       setError(
         e.status === 409
           ? 'The conversation changed. Review the latest wording.'
-          : 'Could not save. Check your connection and try again.',
+          : e.status === 413
+            ? 'The update exceeds 64 KiB. Shorten the message or confirm fewer replies.'
+            : 'Could not save. Check your connection and try again.',
       )
       return false
     } finally {
@@ -265,6 +286,7 @@ function Conversation({ room, actor }) {
             Reconfirm all ({mine.length})
           </button>
         )}
+        {space && client && <Tools lab={lab} room={room} actor={actor} messages={messages} />}
         <button
           className="d-mobile"
           onClick={() => select(messages[0]?.id)}
@@ -332,28 +354,50 @@ function Conversation({ room, actor }) {
   )
 }
 
-function App() {
-  const [room, setRoom] = useState(
-    () => rooms.find((r) => r.id === location.hash.slice(1)) ?? rooms[0],
+function freshSamples() {
+  // Preserve the previous workspace in browser history for the original link.
+  history.pushState(null, '', '/matrix/')
+  location.reload()
+}
+
+function Share({ room, actor }) {
+  return (
+    <div className="d-share">
+      <CopyLink lab={lab} room={room} guest={guestFor(room, actor)} />
+      <button
+        className="d-link"
+        onClick={freshSamples}
+        aria-label="Open fresh samples"
+        title="Open fresh samples"
+      >
+        <RotateCcw size={15} /> <span>Fresh samples</span>
+      </button>
+    </div>
   )
+}
+
+function App() {
+  const [room, setRoom] = useState(() => currentRoom() ?? rooms[0])
   // Keep synthetic roles per tab. A copied room URL never carries a session.
   const [actor, setActor] = useState(() => {
-    const role = sessionStorage.getItem('demo-actor')
-    return room.people.some((p) => p.id === role) ? role : 'sam'
+    const invited = space ? new URLSearchParams(location.search).get('as') : null
+    return roleFor(room, invited ?? sessionStorage.getItem(roleKey))
   })
   useEffect(() => {
     const openRoom = () => {
-      const next = rooms.find((r) => r.id === location.hash.slice(1))
+      if (space && !location.hash.startsWith(fragment)) return location.reload()
+      const next = currentRoom()
       if (!next) return
       setRoom(next)
-      setActor((id) => (next.people.some((p) => p.id === id) ? id : 'sam'))
+      setActor((id) => roleFor(next, id))
     }
     window.addEventListener('hashchange', openRoom)
     return () => window.removeEventListener('hashchange', openRoom)
   }, [])
   useEffect(() => {
-    history.replaceState(null, '', '#' + room.id)
-    sessionStorage.setItem('demo-actor', actor)
+    // Consume an invitation once. Later reloads keep this tab's selected role.
+    history.replaceState(null, '', (space ? '/matrix/' : '') + fragment + room.id)
+    sessionStorage.setItem(roleKey, actor)
   }, [room.id, actor])
   return (
     <main className="demo">
@@ -362,7 +406,7 @@ function App() {
           <span>
             <MessagesSquare size={21} />
           </span>
-          SuperChat <small>Matrix</small>
+          SuperChat <small>{space ? 'Matrix · ' + database : 'Matrix'}</small>
         </div>
         <label>
           Scenario
@@ -371,7 +415,7 @@ function App() {
             onChange={(e) => {
               const next = rooms.find((r) => r.id === e.target.value)
               setRoom(next)
-              if (!next.people.some((p) => p.id === actor)) setActor('sam')
+              setActor(roleFor(next, actor))
             }}
           >
             {rooms.map((r) => (
@@ -391,12 +435,44 @@ function App() {
             ))}
           </select>
         </label>
+        {space && (
+          <>
+            <HostPicker lab={lab} room={room} actor={actor} />
+            <Share room={room} actor={actor} key={room.id} />
+          </>
+        )}
       </header>
       <section className="d-frame">
         <Conversation key={room.id + actor} room={room} actor={actor} />
       </section>
-      <footer className="d-footer">Local demo · Synthetic conversations only</footer>
+      <footer className="d-footer">
+        {space ? (
+          <>
+            Synthetic data only. Anyone with this link can play any role.{' '}
+            <a className="d-link" href="/">
+              Back to lab
+            </a>
+          </>
+        ) : (
+          'Local demo · Synthetic conversations only'
+        )}
+      </footer>
     </main>
   )
 }
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(
+  lab ? (
+    <App />
+  ) : (
+    <main className="demo d-missing">
+      <h1>Couldn’t open these samples</h1>
+      <p>The link may have expired, or the server may be busy.</p>
+      <button className="d-primary" onClick={freshSamples}>
+        Open fresh samples
+      </button>
+      <a className="d-link" href="/">
+        Back to lab
+      </a>
+    </main>
+  ),
+)
