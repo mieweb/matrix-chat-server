@@ -151,6 +151,25 @@ test(
     await register(guest, 'Alex')
     await connected(guest)
     await expect(button(guest, 'Edit message')).toHaveCount(0)
+    // A browser guest has no independent homeserver. Disconnecting this host
+    // stops reads. On return the new device credential still owns its reply.
+    await send(guest, 'Back after restart')
+    await expect(host.getByRole('article').last()).toContainText('Back after restart')
+    await site.stop()
+    await assert.rejects(guest.request.get(guestOrigin + '/api/info', { timeout: 3000 }))
+    await start(
+      t,
+      ...flags,
+      '--lan',
+      '--address',
+      '127.0.0.1',
+      '--lan-port',
+      new URL(guestOrigin).port,
+    )
+    await guest.reload()
+    await connected(guest)
+    await expect(guest.getByRole('article').last()).toContainText('Back after restart')
+    await expect(button(guest, 'Edit message')).toHaveCount(1)
     assert.deepEqual(errors, [])
   },
 )
