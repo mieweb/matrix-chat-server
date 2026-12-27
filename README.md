@@ -6,6 +6,8 @@ Run a local Matrix client API on an application's existing HTTP listener. The ho
 
 Client-created rooms remain local. Host-approved shared rooms use signed Matrix version 11 events. Choose a fixed roster or [invite new members over federation](docs/dynamic-membership.md). The [lab deployment](examples/public-lab/README.md) embeds this package in three directly federating applications. Synapse runs only in [isolated interoperability tests](test/interop/fixture/README.md). [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks remaining federation work. [Recover missing history](docs/native-federation.md#recover-missing-history) even when the original delivery queue is empty. [Try a network partition](examples/public-lab/README.md#simulate-a-network-partition) to see how the three live hosts reconcile edits and replies.
 
+Before upgrading, [pin the address of each private peer](docs/network-policy.md) and review [federation request limits, signing keys and offline restore](docs/federation-security.md).
+
 ## Run the Fastify example
 
 With Node 24, run `npm ci`, `npm run check` and `npm run example`. Visit [the original health route](http://127.0.0.1:3000/health) and [the version endpoint](http://127.0.0.1:3000/_matrix/client/versions). The example binds to loopback and prints the verified Matrix user ID. It keeps the token private.

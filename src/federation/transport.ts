@@ -1,4 +1,6 @@
 import { request } from 'node:https'
+import { DEFAULT_MIN_VERSION } from 'node:tls'
+import { federationEndpoint } from './network-policy.js'
 import { MatrixError } from '../errors.js'
 import { assertServerName } from '../server-name.js'
 import {
@@ -16,6 +18,8 @@ export interface Peer {
   publicKey: string
   /** Explicit HTTPS origin. No redirects, delegation or automatic discovery. */
   baseUrl?: string
+  /** Pin one exact socket address. Required for private and loopback deployments. */
+  address?: string
   ca?: string
 }
 
@@ -26,19 +30,12 @@ export const serverKeyPath = '/_matrix/key/v2/server'
 export function connection(origin: string, signer: Signer, peer: Peer) {
   const { serverName: destination, keyId, publicKey, ca } = peer
   assertServerName(destination)
-  const endpoint = new URL(peer.baseUrl ?? 'https://' + destination)
-  if (
-    destination === origin ||
-    !validKeyId(keyId) ||
-    !validPublicKey(publicKey) ||
-    endpoint.protocol !== 'https:' ||
-    endpoint.username ||
-    endpoint.password ||
-    endpoint.pathname !== '/' ||
-    endpoint.search ||
-    endpoint.hash
-  )
+  if (destination === origin || !validKeyId(keyId) || !validPublicKey(publicKey))
     throw new Error('Invalid federation peer')
+  const { endpoint, lookup } = federationEndpoint(
+    peer.baseUrl ?? 'https://' + destination,
+    peer.address,
+  )
 
   async function getResponse(
     uri: string,
@@ -57,6 +54,8 @@ export function connection(origin: string, signer: Signer, peer: Peer) {
           path: uri,
           method,
           ca,
+          lookup,
+          minVersion: DEFAULT_MIN_VERSION === 'TLSv1.3' ? 'TLSv1.3' : 'TLSv1.2',
           rejectUnauthorized: true,
           agent: false,
           signal: AbortSignal.timeout(9000),

@@ -58,6 +58,7 @@ async function installation(serverName, ...users) {
       keyId,
       publicKey: pin,
       baseUrl: 'https://' + host + ':' + port,
+      address: host,
       ca: https.cert,
     },
   }

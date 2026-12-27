@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempDisposableSync, copyFileSync } from 'node:fs'
-import { randomInt } from 'node:crypto'
+import { generateKeyPairSync, randomInt } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createDocumentStorage, createMemoryStorage } from '../dist/index.js'
+import {
+  createDocumentStorage,
+  createEventStorage,
+  createMatrixServer,
+  createMemoryStorage,
+  federationPublicKey,
+} from '../dist/index.js'
+import { exerciseRoom } from '../examples/public-lab/native/membership.mjs'
 import { labCollection } from '../examples/public-lab/hosts.mjs'
 import { createLab } from '../examples/public-lab/lab.mjs'
 import { loadNativeConfig } from '../examples/public-lab/native/config.mjs'
@@ -221,6 +228,79 @@ test('Fastify looks up one exact workspace ID and preserves versioned writes', a
   assert.ok(await storage.compareAndSwap('test/one', 1, 'two'))
   row._id = 'TEST/ONE'
   await assert.rejects(storage.read('test/one'), /storage read failed/)
+})
+
+test('overlapping lab writes share one ChimeraDB clock and surface uncertain outcomes once', async () => {
+  const calls = []
+  const gate = Promise.withResolvers()
+  const collection = labCollection({
+    async insertOne(row) {
+      calls.push(row._id)
+      await gate.promise
+      throw Error('lost acknowledgement')
+    },
+    async updateOne(filter) {
+      calls.push(filter._id)
+      return { acknowledged: true, matchedCount: 1 }
+    },
+    async findOne() {
+      return null
+    },
+  })
+  const first = collection.insertOne({ _id: 'one' })
+  const second = collection.updateOne({ _id: 'two', version: 1 }, {})
+  const third = collection.updateOne({ _id: 'three', version: 2 }, {})
+  assert.equal(await collection.findOne({ _id: 'unrelated' }), null)
+  assert.deepEqual(calls, ['one'])
+  gate.resolve()
+  await assert.rejects(first, /lost acknowledgement/)
+  for (const result of await Promise.all([second, third])) assert.equal(result.matchedCount, 1)
+  assert.deepEqual(calls, ['one', 'two', 'three'])
+})
+
+test('membership setup resumes a committed room when its first acknowledgement is lost', async () => {
+  const serverName = 'fastify.test'
+  const base = createMemoryStorage()
+  const key = () => ({
+    keyId: 'ed25519:test',
+    privateKey: generateKeyPairSync('ed25519').privateKey,
+  })
+  const signer = key()
+  const peer = {
+    serverName: 'hono.test',
+    keyId: signer.keyId,
+    publicKey: federationPublicKey(key()),
+  }
+  const start = (storage) =>
+    createMatrixServer({
+      serverName,
+      storage: createEventStorage(storage, serverName),
+      identity: { authenticate: (id) => ({ id }), isActive: () => true },
+      federation: { signer, peers: [peer], rooms: true, dynamicMembership: true },
+    })
+  const chat = start({
+    read: base.read,
+    async compareAndSwap(address, version, data) {
+      const won = await base.compareAndSwap(address, version, data)
+      if (won && address === serverName + '/rooms') throw Error('stopped after commit')
+      return won
+    },
+  })
+  const creator = '@alex:' + serverName
+  const { access_token } = await chat.exchange('alex')
+  await assert.rejects(exerciseRoom(chat, creator, access_token), /stopped after commit/)
+  const head = await base.read(serverName + '/rooms')
+  const committed = JSON.parse(head.data).rooms[0].id
+  const recovered = start(base)
+  await assert.rejects(exerciseRoom(recovered, creator, 'invalid'), /recovery unavailable/)
+  assert.deepEqual(await base.read(serverName + '/rooms'), head)
+  assert.equal(await exerciseRoom(recovered, creator, access_token), committed)
+  const after = JSON.parse((await base.read(serverName + '/rooms')).data)
+  assert.equal(after.pending, undefined)
+  assert.deepEqual(
+    after.rooms.map((r) => r.id),
+    [committed],
+  )
 })
 
 test('a simulation expires without a browser, restoring only the affected workspace', async (t) => {

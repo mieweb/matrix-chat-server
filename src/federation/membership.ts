@@ -390,6 +390,7 @@ export function dynamicMembership(
       create,
       invite,
       async invites(user: string) {
+        await ready()
         await local(user)
         return ((await store.read()).data.invitations ?? [])
           .filter((i) => i.invite.state_key === user)

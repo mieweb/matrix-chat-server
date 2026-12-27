@@ -1,5 +1,5 @@
 import { hash } from '../scenarios.mjs'
-import { call, membershipPath } from './https.mjs'
+import { call, clientPath, membershipPath } from './https.mjs'
 
 // The synthetic workspace owns one additional, separate room. The control
 // channel chooses an action and routes the opaque room ID. Only signed
@@ -26,6 +26,21 @@ const next = {
 }
 export const exerciseScope = (scope) => hash('membership/' + scope)
 const uid = (scope, engine) => 'sc_user_' + hash(scope + '/member/' + engine).slice(0, 32)
+// Each exercise has its own namespace and exactly one room. A failed create
+// may already have committed before the coordinator saved the room ID.
+// Read through the creator's authorized client before starting another room.
+export async function exerciseRoom(chat, creator, bearer) {
+  const response = await chat.handle(
+    new Request('https://local' + clientPath + 'joined_rooms', {
+      headers: { authorization: 'Bearer ' + bearer },
+    }),
+  )
+  if (!response.ok) throw Error('Membership recovery unavailable')
+  const { joined_rooms: ids } = await response.json()
+  assert(Array.isArray(ids) && ids.length <= 1)
+  return ids[0] ?? chat.federation.rooms.membership.create(creator)
+}
+
 export function membershipExercise({
   engine,
   config,
@@ -128,7 +143,8 @@ export function membershipExercise({
       const sam = user(scope, 'meteor')
       // Keep the ID on a failed setup so a retry can resume the same room.
       if (action === 'create' && !state.roomId) {
-        state.roomId = await members.create(creator)
+        const bearer = await token(chat, exerciseScope(scope), uid(scope, 'fastify'))
+        state.roomId = await exerciseRoom(chat, creator, bearer)
         assert(await storage.compareAndSwap(key, version++, JSON.stringify(state)))
       }
       let outcome

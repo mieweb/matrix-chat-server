@@ -36,6 +36,12 @@ case "${1:-}" in
     # replacement identity on upgrade. Save this receipt outside the release.
     if test -e "$base/native-pins.sha256"; then
       sha256sum -c "$base/native-pins.sha256"
+    elif test -f "$base/current/examples/public-lab/native/config.mjs"; then
+      echo "Missing native signing pin receipt" >&2
+      exit 1
+    fi
+    if test -f "$base/current/examples/public-lab/native/config.mjs"; then
+      touch "$config/identity-bound"
     fi
     node examples/public-lab/native/config.mjs "$config" 19441
     chown -R root:superchat "$config"
@@ -70,6 +76,8 @@ case "${1:-}" in
     systemctl enable superchat-matrix superchat-matrix-meteor
     systemctl restart superchat-matrix superchat-matrix-meteor
     verify_native
+    # Only a freshly provisioned installation may create database bindings.
+    touch "$config/identity-bound"
     ;;
   enable)
     test "$(readlink -f "$base/current")" = "$release"

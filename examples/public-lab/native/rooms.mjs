@@ -1,5 +1,9 @@
 import { randomBytes } from 'node:crypto'
-import { createEventStorage, createMatrixServer } from '@mieweb/matrix-chat-server'
+import {
+  createEventStorage,
+  createMatrixServer,
+  verifyFederationRestore,
+} from '@mieweb/matrix-chat-server'
 import { validateArchive } from '../../replay/archive.mjs'
 import { names } from '../engines.mjs'
 import { hash, home, lifetime, replay, samplesFor } from '../scenarios.mjs'
@@ -26,7 +30,15 @@ export async function nativeRooms(config, engine, storage) {
   const { serverName, signer, peers: hosts } = config
   const partners = names.filter((n) => n !== engine)
   const peers = partners.map((n) => hosts[n])
-  const federation = { signer, peers, rooms: true }
+  if (config.requireExistingIdentity) {
+    await verifyFederationRestore({ serverName, storage, signer, expected: hosts[engine] })
+  }
+  const federation = {
+    signer,
+    peers,
+    rooms: true,
+    requireExistingIdentity: config.requireExistingIdentity,
+  }
   const identity = {
     authenticate: (id) => ({ id }),
     isActive: (id) => /^sc_(view|user)_[a-f0-9]{32}$/.test(id),
@@ -58,6 +70,7 @@ export async function nativeRooms(config, engine, storage) {
       storage: createEventStorage(scoped, serverName),
       federation: {
         ...federation,
+        requireExistingIdentity: true,
         dynamicMembership,
         allowHistory: (_, origin) => !links.paused(scope, origin),
       },

@@ -45,7 +45,13 @@ assert.equal(keys.status, 200)
 const { verify_keys } = await keys.json()
 const [keyId] = Object.keys(verify_keys)
 const signer = { keyId: 'ed25519:native', privateKey: generateKeyPairSync('ed25519').privateKey }
-const pin = { serverName: peer, keyId, publicKey: verify_keys[keyId].key, ca: tls('ca.pem') }
+const pin = {
+  serverName: peer,
+  keyId,
+  publicKey: verify_keys[keyId].key,
+  address: '127.0.0.1',
+  ca: tls('ca.pem'),
+}
 const storage = createMemoryStorage()
 const chat = createMatrixServer({
   serverName,

@@ -10,6 +10,18 @@ import { createLab } from './lab.mjs'
 // for scalar equality. A singleton $in avoids that work on every document
 // in the preview collection. Keep the write and version filters unchanged.
 export function labCollection(collection) {
+  // ChimeraDB 0.1.0 updates one oplog clock even for unrelated workspaces.
+  // Avoid competing with our own inserts and updates. Each caller still sees
+  // its original result, including an unknown outcome. Never replay a write.
+  let tail = Promise.resolve()
+  function write(operation) {
+    const result = tail.then(operation)
+    tail = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    return result
+  }
   return {
     collectionName: collection.collectionName,
     async findOne({ _id }) {
@@ -17,8 +29,8 @@ export function labCollection(collection) {
       if (row && row._id !== _id) throw Error('Wrong workspace document')
       return row
     },
-    insertOne: collection.insertOne.bind(collection),
-    updateOne: collection.updateOne.bind(collection),
+    insertOne: (row) => write(() => collection.insertOne(row)),
+    updateOne: (filter, update) => write(() => collection.updateOne(filter, update)),
   }
 }
 
