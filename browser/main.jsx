@@ -401,7 +401,11 @@ function App({ info }) {
       session={session}
       info={info}
       signOut={async () => {
-        await request('logout', { token: session.credential, body: {} })
+        try {
+          await request('logout', { token: session.credential, body: {} })
+        } catch (error) {
+          if (error.status !== 401) throw error
+        }
         storage.removeItem(key)
         location.replace('/')
       }}

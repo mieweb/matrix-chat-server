@@ -10,6 +10,13 @@ const ttl = 5 * 60000
 const expired = () => new UserError('Invitation expired, revoked or already used.', 403)
 export function invitations(now = Date.now) {
   const pending = new Map()
+  function check(code) {
+    if (typeof code !== 'string' || !/^[\w-]{43}$/.test(code)) throw expired()
+    const id = digest(code).slice(0, 24)
+    const until = pending.get(id)
+    if (!until || until <= now()) throw expired()
+    return id
+  }
   return {
     issue() {
       for (const [id, until] of pending) if (until <= now()) pending.delete(id)
@@ -20,12 +27,9 @@ export function invitations(now = Date.now) {
       pending.set(id, now() + ttl)
       return { code, id }
     },
+    check,
     consume(code) {
-      if (typeof code !== 'string') throw expired()
-      const id = digest(code).slice(0, 24)
-      const until = pending.get(id)
-      pending.delete(id)
-      if (!until || until <= now()) throw expired()
+      pending.delete(check(code))
     },
     revoke(id) {
       if (!pending.delete(id)) throw expired()

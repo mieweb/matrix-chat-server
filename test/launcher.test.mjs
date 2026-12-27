@@ -17,10 +17,7 @@ test('mode, profile and listener conflicts fail closed, temporary exit removes a
   const options = ['--anon', '--port', '0', '--data-dir', path]
   await assert.rejects(start(t), /Specify --anon/)
   await assert.rejects(start(t, '--anon', '--oidc', 'https://login.test'), /only one/)
-  await assert.rejects(
-    start(t, '--oidc', 'https://login.test', '--client-id', 'id'),
-    /OIDC is unavailable/,
-  )
+  await assert.rejects(start(t, '--oidc', 'http://login.test', '--client-id', 'id'), /HTTPS issuer/)
   await assert.rejects(start(t, ...options, '--temporary'), /without --data-dir/)
   const active = await start(t, ...options)
   await assert.rejects(start(t, ...options), /Profile in use/)
@@ -115,4 +112,29 @@ test('same-name participants retain separate permissions, revisions and confirma
   )
   assert.equal((await app.request(base + '/messages', undefined, bob.access_token)).status, 401)
   assert.equal((await app.session({}, alice.credential)).status, 200)
+})
+
+test('revoking a browser session also fences an outstanding sync', async (t) => {
+  const app = await start(t, '--anon', '--temporary', '--port', '0')
+  const a = await app.session({ name: 'A' })
+  const b = await app.session({ name: 'B' })
+  const sync = '/_matrix/client/v3/sync'
+  const { next_batch } = await app.request(sync, undefined, a.access_token)
+  const pending = app.request(
+    sync + '?timeout=3000&since=' + encodeURIComponent(next_batch),
+    undefined,
+    a.access_token,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal((await app.request('/api/logout', {}, a.credential)).status, 200)
+  const path =
+    '/_matrix/client/v3/rooms/' + encodeURIComponent(b.room.id) + '/send/m.room.message/after'
+  assert.equal(
+    (await app.request(path, { msgtype: 'm.text', body: 'after logout' }, b.access_token, 'PUT'))
+      .status,
+    200,
+  )
+  const response = await pending
+  assert.equal(response.status, 401)
+  assert.ok(!response.rooms)
 })

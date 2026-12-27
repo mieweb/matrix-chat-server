@@ -143,27 +143,34 @@ export async function openRoom(profile, options) {
     lookup(credential, guest)
     db.prepare('DELETE FROM sessions WHERE credential=?').run(digest(credential))
   }
-  async function session(body, credential, guest = false) {
-    if ((!guest && body.invite) || body.login || options.mode !== 'anon') throw denied()
+  async function session(body, credential, guest = false, principal) {
+    if ((!guest && body.invite) || (body.login && (!principal || credential))) throw denied()
+    if (options.mode === 'oidc' && !credential && !principal) throw denied()
     let id
     if (credential) {
       id = lookup(credential, guest).account
       if (guest && body.invite) invites.consume(body.invite)
     } else {
-      const name = label(body.name, 'display name')
-      if (guest) invites.consume(body.invite)
-      id = 'u' + randomBytes(16).toString('hex')
-      db.prepare('INSERT INTO participants VALUES (?, ?)').run(id, name)
+      const name = label(principal?.name ?? body.name, 'display name')
+      if (guest) invites.consume(principal ? principal.invite : body.invite)
+      id = principal?.id ?? 'u' + randomBytes(16).toString('hex')
+      db.prepare(
+        'INSERT INTO participants VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name',
+      ).run(id, name)
       credential = secret()
       db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(
         digest(credential),
         id,
-        Date.now() + 30 * 86400000,
+        principal?.expiresAt ?? Date.now() + 30 * 86400000,
       )
       if (guest)
         db.prepare('INSERT INTO guest_access VALUES (?,?)').run(digest(credential), room.id)
     }
     const auth = await active().exchange(id)
+    auth.expires_in_ms = Math.min(
+      auth.expires_in_ms,
+      lookup(credential, guest).expires - Date.now(),
+    )
     const path = 'rooms/' + encodeURIComponent(room.id)
     const members = await people(await getAdmin(), room.id)
     if (!members.some((p) => p.id === auth.user_id)) {
