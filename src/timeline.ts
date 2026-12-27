@@ -1,0 +1,182 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { MatrixError } from './errors.js'
+import { handleRoom, membership, roomState } from './rooms.js'
+import { payload } from './request.js'
+import type { Content, RoomData, RoomEvent } from './model.js'
+import type { Options } from './index.js'
+
+interface State extends RoomData {
+  positions: Record<string, number>
+}
+type Resolve = (headers: Headers) => Promise<{ user_id: string; device_id: string }>
+type Allowed = (method: string, path: string[]) => Promise<boolean>
+const denied = () => new MatrixError(403, 'M_FORBIDDEN', 'Access denied')
+const bad = () => new MatrixError(400, 'M_INVALID_PARAM', 'Invalid request or cursor')
+
+function segments(pathname: string) {
+  try {
+    return pathname.slice('/_matrix/client/v3/'.length).split('/').map(decodeURIComponent)
+  } catch {
+    throw bad()
+  }
+}
+
+function validateEvent(_previous: RoomEvent[], next: RoomEvent) {
+  if (next.type !== 'm.room.message')
+    throw new MatrixError(400, 'M_INVALID_PARAM', 'Unsupported event type')
+}
+
+// The room document's version is a local sync position. Room pagination uses
+// offsets within a single append-only timeline, independent of other rooms.
+async function sync(
+  data: State,
+  version: number,
+  userId: string,
+  allowed: Allowed,
+  query: URLSearchParams,
+) {
+  const since = query.get('since')
+  if (since !== null && (!/^s\d+$/.test(since) || Number(since.slice(1)) > version)) throw bad()
+  const after = since === null ? 0 : Number(since.slice(1))
+  const changes = (event: RoomEvent) => data.positions[event.event_id] > after
+  const join: Content = {},
+    invite: Content = {},
+    leave: Content = {}
+  for (const room of data.rooms) {
+    const member = room.events.findLast((e) => e.type === 'm.room.member' && e.state_key === userId)
+    if (!member || !(await allowed('GET', ['rooms', room.id, 'messages']))) continue
+    const status = member.content.membership
+    if (status === 'invite' && changes(member)) {
+      const state = roomState(room).filter(
+        (e) => e.type !== 'm.room.member' || e.state_key === userId,
+      )
+      invite[room.id] = {
+        invite_state: {
+          events: state.map(({ sender, type, state_key, content }) => ({
+            sender,
+            type,
+            state_key,
+            content,
+          })),
+        },
+      }
+    }
+    if (status === 'leave' && changes(member) && since !== null)
+      leave[room.id] = { timeline: { events: [member], limited: false } }
+    if (status !== 'join') continue
+    const full = changes(member) || query.get('full_state') === 'true'
+    const events = full ? room.events : room.events.filter(changes)
+    if (!full && !events.length) continue
+    const visible = events.slice(-100)
+    const start = room.events.length - visible.length
+    join[room.id] = {
+      timeline: {
+        events: visible,
+        limited: visible.length !== events.length,
+        prev_batch: String(start),
+      },
+      state: {
+        events: roomState({ ...room, events: room.events.slice(0, start) }).filter(
+          (e) => full || changes(e),
+        ),
+      },
+      ephemeral: { events: [] },
+      account_data: { events: [] },
+    }
+  }
+  const rooms = { join, invite, leave }
+  const changed = Object.values(rooms).some((group) => Object.keys(group).length)
+  return {
+    changed,
+    body: {
+      next_batch: 's' + version,
+      rooms,
+      account_data: { events: [] },
+      presence: { events: [] },
+      to_device: { events: [] },
+    },
+  }
+}
+
+export function timeline<S>(options: Options<S>, resolve: Resolve) {
+  const { serverName, identity, storage } = options
+  const key = serverName + '/rooms'
+  async function read() {
+    const row = await storage.read(key)
+    const data: State = row ? JSON.parse(row.data) : { rooms: [], transactions: {}, positions: {} }
+    return { data, version: row?.version ?? 0 }
+  }
+  return async (request: Request, url: URL) => {
+    const { method, headers, signal } = request
+    const path = segments(url.pathname)
+    const query = url.searchParams
+    const body = method === 'GET' ? {} : await payload(request)
+    const watching = method === 'GET' && path.length === 1 && path[0] === 'sync'
+    const timeout = watching ? Number(query.get('timeout') ?? 0) : 0
+    if (!Number.isSafeInteger(timeout) || timeout < 0) throw bad()
+    const deadline = Date.now() + Math.min(timeout, 30_000)
+    let conflicts = 0
+    for (;;) {
+      const { user_id: userId, device_id: deviceId } = await resolve(headers)
+      const actor = userId.slice(1, userId.indexOf(':'))
+      const allowed: Allowed = async (method, path) =>
+        identity.authorize ? identity.authorize(actor, { method, path: [...path] }) : true
+      if (!(await allowed(method, path))) throw denied()
+      const { data, version } = await read()
+      if (watching) {
+        const { body: result, changed } = await sync(data, version, userId, allowed, query)
+        if (!query.has('since') || changed || Date.now() >= deadline) {
+          await resolve(headers)
+          return result
+        }
+        await delay(Math.min(200, Math.max(1, deadline - Date.now())), undefined, { signal })
+        continue
+      }
+      if (method === 'GET' && path[0] === 'joined_rooms' && path.length === 1) {
+        const joined_rooms = []
+        for (const room of data.rooms)
+          if (
+            membership(room, userId) === 'join' &&
+            (await allowed('GET', ['rooms', room.id, 'messages']))
+          )
+            joined_rooms.push(room.id)
+        return { joined_rooms }
+      }
+      const result = handleRoom({
+        data,
+        method,
+        path,
+        body,
+        query,
+        userId,
+        deviceId,
+        serverName,
+        now: Date.now(),
+        validateEvent,
+      })
+      if (result === undefined) throw new MatrixError(404, 'M_UNRECOGNIZED', 'Unknown endpoint')
+      if (method === 'GET') return result
+      const added = data.rooms.flatMap((room) =>
+        room.events.filter((e) => !data.positions[e.event_id]),
+      )
+      if (!added.length) return result
+      for (const event of added) {
+        if (event.type === 'm.room.member' && event.content.membership === 'invite') {
+          const id = event.state_key!.slice(1).split(':')[0]
+          if (!(await identity.isActive(id))) throw denied()
+        }
+        data.positions[event.event_id] = version + 1
+      }
+      const text = JSON.stringify(data)
+      if (Buffer.byteLength(text) > 8 * 1024 * 1024)
+        throw new MatrixError(507, 'M_RESOURCE_LIMIT_EXCEEDED', 'Pilot room store is full')
+      await resolve(headers)
+      if (await storage.compareAndSwap(key, version, text)) return result
+      // Only a definite CAS loss may retry. Re-evaluate both host policy and
+      // membership, preserving the original event references and transaction.
+      if (++conflicts >= 12)
+        throw new MatrixError(503, 'M_UNKNOWN', 'Concurrent writes, retry later')
+      await delay(conflicts * 2, undefined, { signal })
+    }
+  }
+}

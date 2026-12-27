@@ -1,4 +1,5 @@
 import { MatrixError } from './errors.js'
+import { timeline } from './timeline.js'
 import { payload } from './request.js'
 import { plugin } from './fastify.js'
 import { sessions, type Identity } from './identity.js'
@@ -31,9 +32,11 @@ export function createMatrixServer<Session>(options: Options<Session>) {
     throw new Error('Invalid server name')
   const auth = sessions(serverName, identity, storage)
 
+  const rooms = timeline(options, auth.resolve)
   async function handle(request: Request): Promise<Response> {
     try {
-      const { pathname } = new URL(request.url)
+      const url = new URL(request.url)
+      const { pathname } = url
       if (request.method === 'GET' && pathname === '/_matrix/client/versions')
         return json({ versions: [], unstable_features: {} })
       if (pathname === '/_matrix/client/v3/login') {
@@ -47,6 +50,7 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       }
       if (request.method === 'GET' && pathname === '/_matrix/client/v3/account/whoami')
         return json(await auth.resolve(request.headers))
+      if (pathname.startsWith('/_matrix/client/v3/')) return json(await rooms(request, url))
       throw new MatrixError(404, 'M_UNRECOGNIZED', 'Unknown endpoint')
     } catch (error) {
       if (error instanceof MatrixError)
@@ -61,3 +65,5 @@ export function createMatrixServer<Session>(options: Options<Session>) {
     fastify: () => plugin(handle),
   }
 }
+export { createDocumentStorage, type StorageDocument, type DocumentCollection } from './document.js'
+export { createSQLiteStorage } from './sqlite.js'
