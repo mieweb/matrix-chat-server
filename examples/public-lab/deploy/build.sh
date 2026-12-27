@@ -19,12 +19,12 @@ node examples/superchat/build.mjs "$work/static"
 cp "$MIEWEB_UI_PATH/examples/superchat-lab/samples.mjs" "$work/"
 cp "$MIEWEB_UI_PATH/LICENSE" "$work/UI-LICENSE"
 cp -R "$1" "$work/bundle"
-mkdir -p "$work/examples/"{superchat,public-lab/{meteor,native},replay}
+mkdir -p "$work/examples/"{superchat,public-lab/{meteor,native,deploy},replay}
 cp examples/superchat/fixtures.mjs "$work/examples/superchat/"
 cp examples/replay/archive.mjs "$work/examples/replay/"
-cp examples/public-lab/{archive,bridge,engines,lab,hosts,edge,matrix,federated-rooms,scenarios,workspaces,parity-verify}.mjs "$work/examples/public-lab/"
-cp -R examples/public-lab/synapse "$work/examples/public-lab/"
+cp examples/public-lab/{archive,bridge,engines,lab,hosts,edge,matrix,scenarios,workspaces,parity-verify}.mjs "$work/examples/public-lab/"
 cp examples/public-lab/native/*.mjs "$work/examples/public-lab/native/"
+cp examples/public-lab/deploy/ready.mjs "$work/examples/public-lab/deploy/"
 cp examples/public-lab/meteor/start.cjs "$work/examples/public-lab/meteor/"
 cp examples/public-lab/deploy/*.service examples/public-lab/deploy/activate.sh "$work/"
 node --input-type=module - "$work" <<'JS'

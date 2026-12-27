@@ -2,7 +2,16 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Check, History, MessagesSquare, Pencil, Trash2, X, RotateCcw } from 'lucide-react'
 import { SuperChat } from '@panel'
-import { CopyLink, guestFor, HostPicker, Tools, TransportLink } from './tools.jsx'
+import {
+  CopyLink,
+  guestFor,
+  HostPicker,
+  roomUrl,
+  Tools,
+  TransportLink,
+  transportLabel,
+} from './tools.jsx'
+import { names, NetworkNotice, useNetwork } from './network.jsx'
 import { connect, draftContext, labPath, openLab } from './client.mjs'
 
 const root = createRoot(document.getElementById('root'))
@@ -17,13 +26,21 @@ if (location.pathname.startsWith('/matrix')) {
       </div>
       <h1>{location.hash ? 'Opening your shared chat…' : 'Preparing sample chats…'}</h1>
       <div className="d-progress" aria-hidden="true" />
-      <p>Connecting to the lab can take a few seconds.</p>
+      <p>
+        {location.hash
+          ? 'Checking your invitation…'
+          : 'Setting up the rooms can take a few minutes. Keep this tab open.'}
+      </p>
     </main>,
   )
 }
 const requestedTransport =
   new URLSearchParams(location.search).get('transport') === 'bridge' ? 'bridge' : 'matrix'
-const lab = await openLab(requestedTransport).catch(() => null)
+let missingInvitation = false
+const lab = await openLab(requestedTransport).catch((error) => {
+  missingInvitation = error.cause === 'missing-invitation'
+  return null
+})
 const { rooms, serverName, space, transport = requestedTransport } = lab ?? {}
 const fragment = space ? '#' + space + '/' : '#'
 const roleKey = space ? 'demo-actor-' + space : 'demo-actor'
@@ -169,6 +186,8 @@ function Conversation({ room, actor }) {
   const [error, setError] = useState('')
   const draft = useRef(null)
   const sending = useRef(null)
+  const network = useNetwork(lab, room, actor)
+  const readOnly = network.blocked
   const people = room.people.map((p) => ({ ...p, id: p.mxid ?? mxid(p.id), kind: 'human' }))
   const name = (id) => people.find((p) => p.id === id)?.name ?? id
 
@@ -201,13 +220,14 @@ function Conversation({ room, actor }) {
   }, [room.id, actor])
 
   async function act(operation) {
-    if (busy) return false
+    if (busy || readOnly) return false
     setBusy(true)
     setError('')
     try {
       await operation()
       return true
     } catch (e) {
+      if (e.status === 409 && !network.busy) network.update()
       setError(
         e.status === 409
           ? 'The conversation changed. Review the latest wording.'
@@ -260,7 +280,7 @@ function Conversation({ room, actor }) {
           </span>
         )}
         {canConfirm(row) && (
-          <button className="d-link" disabled={busy} onClick={() => confirmRows([row])}>
+          <button className="d-link" disabled={busy || readOnly} onClick={() => confirmRows([row])}>
             Reconfirm
           </button>
         )}
@@ -269,7 +289,7 @@ function Conversation({ room, actor }) {
             <button
               aria-label="Edit message"
               title="Edit message"
-              disabled={busy}
+              disabled={busy || readOnly}
               onClick={() => edit(revisionId)}
             >
               <Pencil size={14} />
@@ -277,7 +297,7 @@ function Conversation({ room, actor }) {
             <button
               aria-label="Redact message"
               title="Redact message"
-              disabled={busy}
+              disabled={busy || readOnly}
               onClick={() => {
                 if (window.confirm('Remove this message and its visible history?'))
                   act(() => client.redact(row.id))
@@ -297,14 +317,22 @@ function Conversation({ room, actor }) {
         <h1>{room.title}</h1>
         <span className="d-connection" role="status">
           <i className={status === 'Connected' ? 'online' : ''} />
-          {status}
+          {status === 'Connected' && network.state && network.state.mode !== 'connected'
+            ? 'Connected to ' + names[lab.engine]
+            : status}
         </span>
         {mine.length > 1 && (
-          <button className="d-primary" disabled={busy} onClick={() => confirmRows(mine)}>
+          <button
+            className="d-primary"
+            disabled={busy || readOnly}
+            onClick={() => confirmRows(mine)}
+          >
             Reconfirm all ({mine.length})
           </button>
         )}
-        {space && client && <Tools lab={lab} room={room} actor={actor} messages={messages} />}
+        {space && client && (
+          <Tools lab={lab} room={room} actor={actor} messages={messages} network={network} />
+        )}
         <button
           className="d-mobile"
           onClick={() => select(messages[0]?.id)}
@@ -313,7 +341,11 @@ function Conversation({ room, actor }) {
           <History size={18} />
         </button>
       </div>
-      {error && (
+      <NetworkNotice
+        network={network}
+        href={readOnly ? roomUrl(lab, room, actor, network.home) : undefined}
+      />
+      {error && !readOnly && (
         <div className="d-error" role="alert">
           {error}
         </div>
@@ -324,6 +356,7 @@ function Conversation({ room, actor }) {
             <SuperChat
               conversation={{ id: room.id, title: room.title, participants: people, thread }}
               currentParticipantId={client.userId}
+              readOnly={readOnly}
               showHeader={false}
               allowAttachments={false}
               renderTextContent={(text) => text}
@@ -361,7 +394,7 @@ function Conversation({ room, actor }) {
             key={editing}
             message={editor}
             close={() => edit(null)}
-            busy={busy}
+            busy={busy || readOnly}
             save={async (text, context) => {
               if (await act(() => client.edit(editor.id, text, context))) edit(null)
             }}
@@ -424,10 +457,7 @@ function App() {
           <span>
             <MessagesSquare size={21} />
           </span>
-          SuperChat{' '}
-          <small>
-            {!space ? 'Matrix' : transport === 'bridge' ? 'Private bridge' : 'Matrix federation'}
-          </small>
+          SuperChat <small>{space ? transportLabel(lab) : 'Matrix'}</small>
         </div>
         <label>
           Scenario
@@ -490,8 +520,19 @@ root.render(
     <App />
   ) : (
     <main className="demo d-missing">
-      <h1>Couldn’t open these samples</h1>
-      <p>The link may have expired, or the server may be busy.</p>
+      <h1>
+        {missingInvitation
+          ? 'This invitation is no longer available'
+          : 'Couldn’t open these samples'}
+      </h1>
+      {missingInvitation ? (
+        <p>
+          The room may have expired or belonged to an earlier lab. Open fresh samples, then use
+          Tools → Copy invitation to share a new room.
+        </p>
+      ) : (
+        <p>The lab may be busy. Reload to retry or open fresh samples.</p>
+      )}
       <button className="d-primary" onClick={freshSamples}>
         Open fresh samples
       </button>

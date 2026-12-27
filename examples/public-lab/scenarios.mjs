@@ -42,26 +42,11 @@ export async function waitForEvent(user, id, event) {
   }
 }
 
-export async function replay({
-  id,
-  actions,
-  users,
-  late,
-  ordinary,
-  local,
-  observers,
-  join,
-  readers,
-  waitForMembers,
-}) {
+export async function replay({ id, actions, users, late, ordinary, local, observers }) {
   const versions = new Map()
   let previous
   for (const [i, { actorId, command }] of actions.entries()) {
     const sender = users.get(actorId)
-    if (actorId === late && join) {
-      await join(sender)
-      await waitForMembers(readers, [sender], 'join')
-    }
     if (previous && previous.host !== home(actorId)) await waitForEvent(sender, id, previous.event)
     const [type, content] = wire(command, versions)
     if (ordinary && i === 1) delete content[CONTEXT]

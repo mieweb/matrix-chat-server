@@ -1,9 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, Download, Files, Link2, SlidersHorizontal, Upload, X } from 'lucide-react'
 import { archiveRequest, labPath } from './client.mjs'
+import { names, NetworkControls } from './network.jsx'
 
-const names = { hono: 'Hono', fastify: 'Fastify', meteor: 'Meteor' }
 export const guestFor = (room, actor) => room.people.find((p) => p.id !== actor) ?? room.people[0]
+
+export function transportLabel(lab) {
+  if (lab.transport === 'bridge') return 'Private bridge'
+  return lab.implementation === 'typescript' ? 'Native Matrix' : 'Matrix federation'
+}
 
 export function TransportLink({ transport }) {
   const bridge = transport === 'bridge'
@@ -14,7 +19,7 @@ export function TransportLink({ transport }) {
   )
 }
 
-function roomUrl(lab, room, actor, engine) {
+export function roomUrl(lab, room, actor, engine) {
   const url = new URL(labPath(lab.transport), location.origin)
   // Only send workspace links to the three established demo hosts.
   if (Object.hasOwn(names, engine) && engine !== lab.engine) {
@@ -95,8 +100,9 @@ function download(archive) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function Dialog({ lab, room, actor, messages, close }) {
+function Dialog({ lab, room, actor, messages, network, close }) {
   const federated = lab.transport === 'matrix'
+  const native = federated && lab.implementation === 'typescript'
   const dialog = useRef(null)
   const input = useRef(null)
   const [guest, setGuest] = useState(() => guestFor(room, actor))
@@ -121,7 +127,8 @@ function Dialog({ lab, room, actor, messages, close }) {
       const result = await archiveRequest(action, lab, room.id, file, controller.signal)
       if (controller.signal.aborted) return
       if (action === 'export') download(result)
-      if (action === 'compare') setComparison({ messages, results: result.results })
+      if (action === 'compare')
+        setComparison({ messages, results: result.results, checked: new Date() })
       if (action === 'import') {
         const imported = result.rooms[0]
         const role = imported.people.find((p) => p.id === actor) ?? imported.people[0]
@@ -144,15 +151,19 @@ function Dialog({ lab, room, actor, messages, close }) {
       </header>
       <p>{room.title}</p>
       <div className="d-route">
-        <strong>{federated ? 'Matrix federation' : 'Private bridge'}</strong>
+        <strong>
+          {transportLabel(lab)}
+          {native && ' · TypeScript'}
+        </strong>
         <span>
           {names[lab.engine]} app · {lab.database}
         </span>
         <p>
           {federated ? (
             <>
-              Reading room history from Synapse on <bdi>{lab.serverName}</bdi>. Each role keeps its
-              Matrix ID when you switch backends.
+              {native ? 'The TypeScript servers exchange signed room events directly. ' : ''}
+              Reading from <bdi>{lab.serverName}</bdi>. Each role keeps its Matrix ID when you
+              switch backends.
             </>
           ) : (
             <>
@@ -162,6 +173,7 @@ function Dialog({ lab, room, actor, messages, close }) {
           )}
         </p>
       </div>
+      {native && <NetworkControls network={network} />}
       <h3>Invite someone</h3>
       <div className="d-controls">
         <label>
@@ -221,6 +233,12 @@ function Dialog({ lab, room, actor, messages, close }) {
           {error}
         </p>
       )}
+      {comparison?.messages === messages && (
+        <p>
+          Compared at {comparison.checked.toLocaleTimeString()}. Choose Compare all again to
+          refresh.
+        </p>
+      )}
       {comparison &&
         (comparison.messages === messages ? (
           <ul className="d-replies" aria-live="polite">
@@ -228,7 +246,12 @@ function Dialog({ lab, room, actor, messages, close }) {
               <li key={r.engine}>
                 <span>
                   {names[r.engine]} · {r.database}
-                  {federated && <small>{r.serverName}</small>}
+                  {federated && (
+                    <small>
+                      <bdi>{r.serverName}</bdi>
+                      {r.implementation === 'typescript' && ' · TypeScript'}
+                    </small>
+                  )}
                 </span>
                 <span className={'d-state ' + (r.match ? 'reconfirmed' : 'needs_review')}>
                   {r.match ? 'Matches' : 'Different'}
@@ -248,7 +271,20 @@ function Dialog({ lab, room, actor, messages, close }) {
               engine: lab.engine,
               database: lab.database,
               transport: lab.transport,
+              implementation: lab.implementation,
               serverName: lab.serverName,
+              ...(federated &&
+                comparison?.messages === messages && {
+                  comparison: comparison.results.map(
+                    ({ engine, database, serverName, implementation, match }) => ({
+                      engine,
+                      database,
+                      serverName,
+                      implementation,
+                      match,
+                    }),
+                  ),
+                }),
               roomId: room.id,
               actor,
               actorMxid: room.people.find((p) => p.id === actor)?.mxid,
@@ -279,7 +315,15 @@ export function Tools(props) {
         <SlidersHorizontal size={16} />
         <span>Tools</span>
       </button>
-      {open && <Dialog {...props} close={() => setOpen(false)} />}
+      {open && (
+        <Dialog
+          {...props}
+          close={() => {
+            props.network.setExpanded(false)
+            setOpen(false)
+          }}
+        />
+      )}
     </>
   )
 }

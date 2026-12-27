@@ -69,8 +69,12 @@ if (import.meta.main) {
   const client = await MongoClient.connect(process.env.SC_LAB_CHIMERA_URI, {
     serverSelectionTimeoutMS: 5000,
   })
+  // Keep a full durability barrier per commit while avoiding a new rollback
+  // journal for every small queue update on the guest's network-backed disk.
+  const sqlite = new DatabaseSync(process.env.MATRIX_LAB_SQLITE)
+  sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000')
   await startHosts({
-    sqlite: new DatabaseSync(process.env.MATRIX_LAB_SQLITE),
+    sqlite,
     honoPort: Number(process.env.MATRIX_HONO_PORT ?? 4191),
     fastifyPort: Number(process.env.MATRIX_FASTIFY_PORT ?? 4192),
     chimera: client.db().collection('matrix_preview'),

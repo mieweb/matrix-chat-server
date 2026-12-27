@@ -4,7 +4,7 @@ Run a local Matrix client API on an application's existing HTTP listener. The ho
 
 **[Native TypeScript federation](docs/native-federation.md)** is available as an opt-in Fastify and ChimeraDB pilot. Two installations can exchange [room messages, edits and reconfirmations](docs/native-federation.md#share-a-room-between-two-applications), verify signed keys, query public profiles and deliver messages to individual devices. Run `sh test/with-document-dbs.sh --native` after `npm ci`. The native server uses Node built-ins and the application's existing storage, without a separate homeserver process.
 
-Client-created rooms remain local. Host-approved shared rooms use signed Matrix version 11 events and fixed membership. The [public demonstration from #16](examples/public-lab/README.md) still uses three Synapse homeservers for shared room history. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks dynamic membership, backfill and the rollout to the three hosts.
+Client-created rooms remain local. Host-approved shared rooms use signed Matrix version 11 events and fixed membership. The [lab deployment](examples/public-lab/README.md) embeds this package in three directly federating applications. Synapse runs only in [isolated interoperability tests](test/interop/fixture/README.md). [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks dynamic membership, state resolution and backfill. [Try a network partition](examples/public-lab/README.md#simulate-a-network-partition) to see how the three live hosts reconcile edits and replies.
 
 ## Run the Fastify example
 
@@ -82,6 +82,6 @@ For an installation in a separate app, run `npm pack` here and run `npm install 
 
 ## Public reviewer demo
 
-[Open the Matrix lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. In **Chat tools**, invite a second browser to play a different role on Hono, Fastify or Meteor. The three Synapse homeservers federate with each other on one guest. Each keeps room history in its own SQLite database. Hono's SQLite, Fastify's MIE ChimeraDB and Meteor's MongoDB cache the workspace directory.
+[Open the Matrix lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. In **Chat tools**, invite a second browser to play a different role on Hono, Fastify or Meteor. Look for **Native Matrix · TypeScript** in Chat tools to identify this release. Each app owns its room history in Hono’s SQLite, Fastify’s MIE ChimeraDB or Meteor’s MongoDB. The previous preview displays **Matrix federation** and uses Synapse.
 
 Anyone with a link can play any role in that workspace. Matrix links expire after 24 hours. Expiry does **not** purge the underlying data. For comparison, [try the private bridge](https://superchat-lab.os.mieweb.org/matrix/?transport=bridge) with fresh samples. Existing bridge links reopen in that mode while their slots remain available. See [how to compare the backends](examples/public-lab/README.md).

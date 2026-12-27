@@ -61,7 +61,7 @@ export async function serveMatrix(req, res, engine) {
       return fail(cause.code === 'ENOENT' ? 404 : 503)
     }
   }
-  const action = /^\/matrix\/api\/(open|session|export|import|compare)$/.exec(path)?.[1]
+  const action = /^\/matrix\/api\/(open|session|export|import|compare|network)$/.exec(path)?.[1]
   if (
     action
       ? req.method !== 'POST'
@@ -100,10 +100,21 @@ export async function serveMatrix(req, res, engine) {
     const body = req.method === 'GET' ? undefined : Buffer.concat(chunks)
     if (action === 'open' || action === 'import') {
       const data = JSON.parse(body.toString())
-      if ((action === 'import' || data?.space === undefined) && !mayCreate()) return fail(429)
+      if (data && Object.hasOwn(data, 'pending')) {
+        // Only a poll can skip the workspace creation budget. A malformed
+        // poll must never fall through to a new workspace or the bridge.
+        if (
+          req.headers.prefer !== 'respond-async' ||
+          Object.keys(data).length !== 1 ||
+          typeof data.pending !== 'string' ||
+          !/^[A-Za-z0-9_-]{43}$/.test(data.pending)
+        )
+          return fail(400)
+      } else if ((action === 'import' || data?.space === undefined) && !mayCreate())
+        return fail(429)
     }
     const headers = {}
-    for (const name of ['authorization', 'content-type', 'x-lab-id']) {
+    for (const name of ['authorization', 'content-type', 'x-lab-id', 'prefer']) {
       if (req.headers[name]) headers[name] = req.headers[name]
     }
     const result = await fetch(target, {
@@ -118,6 +129,8 @@ export async function serveMatrix(req, res, engine) {
     })
     const output = Buffer.from(await result.arrayBuffer())
     if (res.destroyed) return
+    if (result.headers.has('retry-after'))
+      res.setHeader('Retry-After', result.headers.get('retry-after'))
     res.writeHead(result.status, { 'Content-Type': 'application/json; charset=utf-8' })
     res.end(output)
   } catch (cause) {

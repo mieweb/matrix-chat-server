@@ -8,7 +8,9 @@ WorkingDirectory=/opt/superchat-matrix/current
 EnvironmentFile=/etc/superchat-chimera.env
 EnvironmentFile=/etc/superchat-matrix.env
 Environment=MATRIX_LAB_PREPARE_SAMPLES=1
-Environment=MATRIX_HOMESERVERS=/etc/superchat-synapse.json
+Environment=MATRIX_NATIVE_CONFIG=/etc/superchat-native
+Environment=MATRIX_LAB_ENABLE_BRIDGE=1
+UnsetEnvironment=MATRIX_HOMESERVERS
 Environment=MATRIX_LAB_SQLITE=/var/lib/superchat-matrix/lab.sqlite
 Environment=MATRIX_LAB_SAMPLES=/opt/superchat-matrix/current/samples.mjs
 ExecStart=/usr/bin/node examples/public-lab/hosts.mjs

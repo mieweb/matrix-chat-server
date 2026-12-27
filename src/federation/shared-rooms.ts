@@ -6,7 +6,7 @@ import { RECONFIRM, validReconfirmation } from '../revisions.js'
 import { recordNotices, type PushHook } from '../notifications.js'
 import { roomStore } from '../room-store.js'
 import type { Storage } from '../storage.js'
-import type { outbox } from './outbox.js'
+import { roomTransactionId, type outbox } from './outbox.js'
 import { publicKey, type Signer } from './signing.js'
 import { clientEvent, eventId, verifyPdu, type Pdu } from './pdu.js'
 import { causalHistory, link, requireRoom, roomSetup, signNext } from './room-graph.js'
@@ -147,6 +147,10 @@ export function sharedRooms(
     const batch = data.rooms
       .flatMap((r) => r.graph?.pending ?? [])
       .filter((tx) => tx.destination === destination)
+      // Rooms can be installed in different orders. Preserve commit order so
+      // two senders cannot each strand a prerequisite behind a dependent
+      // event in another room when both queues reconnect to a third host.
+      .sort((a, b) => data.positions[a.eventId] - data.positions[b.eventId])
       .slice(0, 50)
     if (!batch.length) return
     const ids = new Set<string>()
@@ -205,5 +209,11 @@ export function sharedRooms(
     })
     return { pdus: Object.fromEntries(events.map((pdu) => [eventId(pdu), {}])) }
   }
-  return { api, signEvent, receive, transfer }
+  async function pending() {
+    const { data } = await store.read()
+    return data.rooms.flatMap((room) =>
+      (room.graph?.pending ?? []).map((tx) => roomTransactionId(tx.destination, tx.eventId)),
+    )
+  }
+  return { api, signEvent, receive, transfer, pending }
 }

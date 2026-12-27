@@ -1,14 +1,12 @@
 #!/bin/bash
-# Run as root on the existing Debian 13 lab guest, before switching the gateway.
+# Disposable Docker comparison only.
 set -euo pipefail
 cd "$(dirname "$0")"
 peers=(hono fastify meteor)
 version=1.167.1
 venv=/opt/superchat-synapse
-if [[ $# -gt 0 ]]; then
-  [[ "$1" == --docker-test && $# == 1 && -f /.dockerenv ]] || exit 2
-  groupadd -f superchat
-fi
+[[ $# == 1 && "$1" == --docker-test && -f /.dockerenv ]] || exit 2
+groupadd -f superchat
 getent group superchat >/dev/null
 if ! "$venv/bin/python" -c "from importlib.metadata import version; assert version('matrix-synapse') == '$version'" 2>/dev/null; then
   apt-get update -qq
@@ -22,11 +20,3 @@ for peer in "${peers[@]}"; do
   fi
 done
 "$venv/bin/python" configure.py "$@"
-if [[ $# -gt 0 ]]; then exit 0; fi
-install -m 0644 superchat-synapse@.service /etc/systemd/system/
-systemctl daemon-reload
-for peer in "${peers[@]}"; do
-  systemctl enable "superchat-synapse@$peer"
-  systemctl restart "superchat-synapse@$peer"
-done
-"$venv/bin/python" ready.py
