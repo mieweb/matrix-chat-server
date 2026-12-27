@@ -1,8 +1,8 @@
 # Native Matrix federation with Fastify and ChimeraDB
 
-Two Fastify applications can verify each other's Matrix server keys, request a public profile and deliver one signed message to a named device. The TypeScript package runs on the application's existing listener and stores its state in ChimeraDB through the host's MongoDB driver. It needs no Python, Synapse, application-service registration or snapshot bridge.
+Two Fastify applications can share a conversation, exchange edits and reconfirm replies using their own accounts, HTTP listeners and MIE ChimeraDB storage. Each application runs the TypeScript package without Synapse, Python, application-service credentials or a snapshot bridge.
 
-**Rooms remain local.** A device message goes to one device's `/sync` inbox. It has no room ID, shared timeline or revision history. The native endpoint rejects persistent room events. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks remote room membership, history, edits and reconfirmations. The [three-host comparison lab](../examples/public-lab/README.md) still uses Synapse for those features.
+**Shared rooms require explicit host approval.** The native test covers a fixed membership, signed Matrix room events and private review notices. The [public lab](../examples/public-lab/README.md) still uses Synapse for its shared rooms. [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks the remaining work.
 
 ## Run the native test first
 
@@ -76,16 +76,69 @@ Reverse the names and keys on the other host. Use a PEM `ca` on the peer configu
 
 Fastify checks the host signing identity at startup. The first use binds the public key and ID under `<serverName>/federation/identity`. A different signing key with the same binding fails closed. Back up the database and private key separately. A missing binding looks like a first installation, so check both backups before starting a restored server. Production rotation, recovery from a missing binding and historical key distribution still need review. Standalone Fetch hosts should await `chat.federation.ready()` before serving traffic.
 
-## Send and receive
+## Share a room between two applications
+
+Configure the [two pinned peers](#configure-a-pair) with `rooms: true` inside each `federation` object. Device types are optional. Start the listeners and use a trusted host setup step to authorize the participants. In the example, `one` and `two` are the existing server instances. Each local role must be active, and the application must obtain its approval before calling `join`.
+
+```ts
+const a = one.federation!.rooms!
+const b = two.federation!.rooms!
+const alice = '@alice:one.example.test'
+const sam = '@sam:two.example.test'
+let state = await a.create(alice, [sam])
+state = await b.join(state, sam)
+const roomId = await a.install(state)
+await b.install(state)
+```
+
+Each host signs only for its own users. The setup step passes an ordered list of [signed version 11 state events](room-events.md) between the host calls. Every participating host must verify and install the same final chain before chat starts. This step contains no messages, access tokens or private keys. Keep these privileged calls off public routes. Installing the same chain again preserves existing history. Changing its membership in place fails.
+
+This pilot supports an invite-only room with shared history, fixed power levels and a maximum of 29 invitees. It accepts no further state changes. Ordinary client `createRoom` continues to create local rooms with `m.federate: false`. The package does not yet run a general remote invite, join or leave service.
+
+### Try the coffee conversation
+
+The [packed test](../test/native-pair.mjs) runs two separate Fastify listeners on HTTPS. Alice and Jordan use one installation. Sam and Riley use the other. Run the native command above to print the actual timestamps and review results. Each application has its own ChimeraDB collection.
+
+```mermaid
+sequenceDiagram
+    participant Alice as Alice on host one
+    participant A as Fastify one
+    participant B as Fastify two
+    participant Sam as Sam on host two
+    Alice->>A: Send the coffee invitation
+    A->>B: Signed room message
+    Sam->>B: Reply with the original revision ID
+    B->>A: Signed reply
+    Alice->>A: Replace the question
+    A->>B: Signed m.replace
+    B-->>Sam: Sync the edit and a private review notice
+    Note over A,B: Earlier replies need review. Riley answers the new wording.
+    Sam->>B: Reconfirm one reply or a batch
+    B->>A: Signed confirmation with exact revision IDs
+    A-->>Alice: Sync the author's decision
+```
+
+1. Use normal client `PUT /_matrix/client/v3/rooms/{roomId}/send/{eventType}/{txnId}` requests. The local user comes from the host session. For each direction, have the sending host call `await chat.federation!.flush(otherServerName)`. The caller schedules further drains and retries.
+2. On the receiving host, merge `/sync` and paginated history by event ID. Run `projectTimeline` on the authorized events. Preserve the snapshot used by the author at composition time. The [SuperChat event guide](superchat-events.md) shows the exact context, replacement and confirmation fields.
+3. The test changes a coffee invitation into a request to fake an emergency. Sam's six replies and Jordan's one need review. Riley's reply to the new wording stays current. Only affected local accounts receive private review notices. The test push hook has one subscriber.
+4. Sam reconfirms one reply, then five in one event. With both delivery workers paused, a second edit races a confirmation. On reconnect the old confirmation cannot endorse the new wording. A client repeating that outdated request gets HTTP 409. A new confirmation can cover all six replies.
+
+The sender durably saves a signed room event and its delivery destinations with the local timeline. The worker copies the event into the same ordered transaction queue used for device messages. A stable ID per destination and event allows a retry after a crash. A receipt must cover the specific event and contain no error. The receiving host verifies the request, event signature, content hash, room, sender, membership, predecessors, depth and authorization references before applying the transaction. It saves the receipt, projected client events, graph links, sync positions and private notices together.
+
+The pilot accepts complete transactions of up to 50 room events from their originating server. Device messages use separate transactions. An unknown predecessor, unsupported event, mixed transaction or missing receipt stops delivery. Investigate the cause and retry the same transaction. Automatic missing-event repair, backfill, general state resolution and a room store that scales beyond one bounded document remain open. A redaction scrubs its own target. A separately signed replacement can remain readable as an individual raw event even after SuperChat hides the original and all its revisions.
+
+## Send to a specific device
 
 1. Use `chat.federation.verifyPeer('two.example.test')` to check the peer over HTTPS. Use `chat.federation.queryProfile('@sam:two.example.test')` for a signed lookup. The receiving host must opt in through `profile`. It may return `null` to deny disclosure. Only active local users and the requested public fields qualify.
 2. Obtain the specific target device ID through the test host. Send a bearer-authenticated [client request](https://spec.matrix.org/v1.20/client-server-api/#put_matrixclientv3sendtodeviceeventtypetxnid) to `PUT /_matrix/client/v3/sendToDevice/org.mieweb.test/txn1`. For example, use `{"messages":{"@sam:two.example.test":{"PHONE":{"body":"Coffee?"}}}}` with the actual device ID. The sender comes from the local session. An HTTP 200 here acknowledges durable enqueue.
 3. Have a host worker call `await chat.federation.flush('two.example.test')`. The operation returns the number of accepted transactions. On failure schedule a bounded retry with backoff. The library starts no timer or background listener. A stopped worker leaves pending items in storage.
 4. Read `to_device.events` from the target's [sync response](https://spec.matrix.org/v1.20/client-server-api/#get_matrixclientv3sync). Save the opaque `next_batch` only after processing the response. Reuse it on the same device to acknowledge that batch. Never share cursors between devices.
 
-The server signs [Matrix requests](https://spec.matrix.org/v1.20/server-server-api/#request-authentication) and sends [transactions](https://spec.matrix.org/v1.20/server-server-api/#put_matrixfederationv1sendtxnid) containing one `m.direct_to_device` event and an empty `pdus` array. This pilot accepts one explicitly allowed application event type per message and one concrete device. There is no wildcard fan-out, encrypted messaging, remote room state or arbitrary server discovery.
+The server signs [Matrix requests](https://spec.matrix.org/v1.20/server-server-api/#request-authentication) and sends [transactions](https://spec.matrix.org/v1.20/server-server-api/#put_matrixfederationv1sendtxnid) containing one `m.direct_to_device` event and an empty `pdus` array. This pilot accepts one explicitly allowed application event type per message and one concrete device. There is no wildcard fan-out, encrypted messaging or arbitrary server discovery.
 
 ## Bounds and failure handling
+
+- Shared rooms use the existing 8 MiB room document, including pending sends, notices and up to 1,024 inbound room transaction receipts per host. Each room permits 20 simultaneous graph tips. Persist the entire database and the corresponding signing key separately. Keep pending sends and backups as private as the messages.
 
 - The sender retains up to 100 pending transactions and 1,024 transaction IDs per originating server. Each wire body is limited to 64 KiB. Each flush handles up to 50 items for one destination. An abandoned lease can be retried after 30 seconds. Network retries preserve the transaction, message ID and timestamp.
 - The receiver records up to 1,024 transactions in an 8 MiB inbox shared by approved peers. Acknowledgement removes pending content and retains deduplication records. Unknown, expired and retired targets consume a receipt without disclosing account status. Each sync returns up to 100 messages for its device.
@@ -95,3 +148,5 @@ The server signs [Matrix requests](https://spec.matrix.org/v1.20/server-server-a
 ## Optional Synapse interoperability test
 
 After building the package, run `bash test/interop/synapse.sh` separately. The [fixture](../test/interop/synapse.mjs) runs one reference Synapse in an isolated Docker container with application services disabled. The native Fastify instance uses memory storage for this comparison. Each side verifies signed profile requests and receives a targeted message through sync. This test exercises a different implementation of the protocol. The native two-host test above establishes ChimeraDB persistence independently.
+
+The [room fixture](../test/interop/room.mjs) also has Synapse create a private version 11 room. It handles a signed invitation and calls `make_join` and `send_join` **only in the isolated test**. The package verifies the resulting state. The two peers then send messages, replies, edits, confirmations and redactions in both directions. Tests read the events through both client APIs, compare IDs, senders, timestamps and content, and apply the same SuperChat projection to each authorized history. The SDK test shows that a standard reply without revision metadata retains unknown context after an edit.

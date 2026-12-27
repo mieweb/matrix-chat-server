@@ -13,7 +13,7 @@ The embedded `createMatrixServer` API targets the [Matrix v1.20 client API](http
 | GET capabilities and pushrules/                                | Local room format, host-managed accounts, read-only empty global ruleset                    | SDK startup and sync tests                            |
 | POST user/{userId}/filter, GET user/{userId}/filter/{filterId} | Account-scoped empty or timeline-limit filters, persisted across restart                    | SDK and three-store sync tests                        |
 | GET sync                                                       | Initial and incremental timelines, 100-event cap, membership transitions, maximum 30 s poll | Sync tests                                            |
-| Server-server API                                              | Opt-in signed keys, profile queries and targeted device transactions                        | [Native pair and Synapse tests](native-federation.md) |
+| Server-server API                                              | Pinned peers, signed v11 room events, profile queries and targeted device transactions      | [Native pair and Synapse tests](native-federation.md) |
 
 Run `npm ci` and `npm run check`. The [package test](../test/pack.test.mjs) installs an npm tarball and Fastify in an isolated temporary directory. The application retains its original health route.
 
@@ -30,7 +30,7 @@ The server passed 21 tests. The lab passed 23 and skipped nine database cases. I
 
 The reference gateway orders writes, copies complete snapshots to its peers, keeps an archive in SQLite and wakes connected viewers. Each embedded installation owns its sessions, events, access decisions and reconnect positions. The optional lab bridge copies snapshots between application databases. It depends on the originating host for writes.
 
-Room version 12 fields describe the local test format. IDs are opaque local identifiers. No signed federation PDUs, end-to-end encryption, media, public rooms, room upgrades, general event filtering or server-to-server room delivery are implemented. Use current room state rather than relying on historical membership queries.
+Room version 12 fields describe the local test format. IDs are opaque local identifiers. Shared version 11 rooms use [signed events](room-events.md). End-to-end encryption, media, public rooms, room upgrades and general event filtering remain unsupported. Use current room state rather than relying on historical membership queries.
 
 Treat `next_batch` as an opaque value. When host permissions change the set of hidden rooms, the next sync includes `org.mieweb.superchat.reset: true` and a fresh authorized snapshot. Clear the prior projection, fill gaps using history and deduplicate by event ID. This reset is a pilot extension. A revoked device receives an authentication error instead.
 
@@ -48,7 +48,7 @@ The [SuperChat example](../examples/superchat/README.md) uses two Chromium conte
 
 ## Native Fastify federation
 
-The [native pilot](native-federation.md) stores signing identity bindings, delivery queues and receipts in application storage. The packed Fastify pair uses real MIE ChimeraDB with separate collections. The optional Synapse comparison uses memory storage on the native side. Both tests cover signed requests and device delivery. Remote room history, edits and reconfirmations remain on [the native roadmap](https://github.com/mieweb/matrix-chat-server/issues/17).
+The [native pilot](native-federation.md) stores signing identity bindings, delivery queues and receipts in application storage. The packed Fastify pair uses real MIE ChimeraDB with separate collections. The optional Synapse comparison uses memory storage on the native side. Both tests cover signed requests and device delivery. Both also compare messages, edits, reconfirmations and redactions in fixed-membership shared rooms. [The native roadmap](https://github.com/mieweb/matrix-chat-server/issues/17) tracks general room membership and history repair.
 
 ## Federated lab
 
@@ -82,7 +82,7 @@ For a serverless host, use durable storage with atomic writes across instances. 
 | Media            | File uploads, media downloads, thumbnails and attachments are unsupported.                                                                                                                                       |
 | Retention        | No automatic expiration, session cleanup or retention policy. The pilot enforces a combined 8 MiB limit for room history, transactions and notices. Redaction does not erase snapshots or other clients’ copies. |
 | Notifications    | Private sync notices and a host-driven outbox for reviews. Only a test delivery hook has been exercised. No APNs, FCM, Web Push, editable Matrix push rules or push gateway.                                     |
-| Federation       | Off by default. [Explicit native peers](native-federation.md) support key verification, profile queries and device messages. Rooms remain local.                                                                 |
+| Federation       | Off by default. [Explicit native peers](native-federation.md) support signed room and device messages, key verification and profile queries. Client-created rooms stay local.                                    |
 | Distribution     | Unpublished, private npm package in a public source repository. Approval of source reuse, identity policy, release scope, security and rollback still belongs to the project owners.                             |
 
 Replaying a synthetic archive creates a new room and event history with new server timestamps. Room updates in the standalone embedded example require participants to use the same installation.

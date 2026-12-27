@@ -58,12 +58,12 @@ export function publicKey(signer: Signer) {
   return base64(Buffer.from(x, 'base64url'))
 }
 
-function signature(value: unknown, signer: Signer) {
+export function signature(value: unknown, signer: Signer) {
   validateSigner(signer)
   return base64(sign(null, Buffer.from(canonical(value)), signer.privateKey))
 }
 
-function verified(value: unknown, key: string, sig: unknown) {
+export function verified(value: unknown, key: string, sig: unknown) {
   const bytes = decoded(key, 32)
   const signature = decoded(sig, 64)
   if (!bytes || !signature) return false

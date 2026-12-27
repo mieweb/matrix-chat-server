@@ -4,8 +4,7 @@ import type { Content } from '../model.js'
 import type { Storage } from '../storage.js'
 import { localUserId } from '../identity.js'
 import { canonical } from './signing.js'
-import { outbox } from './outbox.js'
-import type { connection } from './transport.js'
+import type { outbox } from './outbox.js'
 
 const bad = () => new MatrixError(400, 'M_INVALID_PARAM', 'Unsupported device transaction')
 const denied = () => new MatrixError(403, 'M_FORBIDDEN', 'Device transaction not allowed')
@@ -52,7 +51,7 @@ export function devices(
   storage: Storage,
   serverName: string,
   allowedTypes: readonly string[],
-  peer: (name: string) => ReturnType<typeof connection>,
+  queue: (name: string) => ReturnType<typeof outbox>,
   activeUntil: (user: string, device: string) => Promise<number | undefined>,
   ready: () => Promise<void>,
 ) {
@@ -66,16 +65,6 @@ export function devices(
     throw new Error('Expected explicit application device event types')
   const types = new Set(allowedTypes)
   const inbox = serverName + '/federation/inbox'
-  function queue(destination: string) {
-    const target = peer(destination)
-    return outbox(storage, serverName, destination, async (id, body) => {
-      // A deployment may have withdrawn a type since the host queued it.
-      if (!Array.isArray(body.edus) || !types.has(body.edus[0]?.content?.type)) throw denied()
-      const reply = await target.signed('/_matrix/federation/v1/send/' + id, body)
-      if (!object(reply.pdus) || Object.keys(reply.pdus).length)
-        throw new MatrixError(502, 'M_UNKNOWN', 'Invalid federation receipt')
-    })
-  }
   async function enqueue(user: string, device: string, type: string, txn: string, body: Content) {
     if (!types.has(type)) throw denied()
     if (!txn || txn.length > 255) throw bad()
@@ -181,5 +170,5 @@ export function devices(
       }
     })
   }
-  return { enqueue, receive, read, flush: (destination: string) => queue(destination).flush() }
+  return { enqueue, receive, read, allows: (type: string) => types.has(type) }
 }
