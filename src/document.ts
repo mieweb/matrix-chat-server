@@ -63,8 +63,10 @@ export function createDocumentStorage(collection: DocumentCollection): Storage {
               return false
             // An unrelated write can contend on ChimeraDB's internal clock.
             // Retry only that explicit abort, with the original version guard.
-            if (table === 'oplog_clock' && attempt < 4) {
-              await delay(2 ** attempt)
+            if (table === 'oplog_clock' && attempt < 8) {
+              // Stagger independent workers competing for the same database clock.
+              const wait = 2 ** attempt
+              await delay(wait + Math.floor(Math.random() * wait))
               continue
             }
           }

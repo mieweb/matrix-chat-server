@@ -49,3 +49,7 @@ Import the browser-safe helpers from `@mieweb/matrix-chat-server/revisions`. Cap
 ## Check an independent Matrix client
 
 Use Node 24.5 or later and OpenSSL 3 for the [HTTPS interoperability test](docs/client-interop.md). The unmodified Matrix JavaScript SDK can exchange messages and resume a device with its saved cursor. Strict discovery, background sync with the full SDK and Element remain outside the demonstrated scope.
+
+## Mount on Hono
+
+The [Hono example](docs/hono.md) exchanges an existing authenticated request context and stores Matrix events in SQLite. The host controls persistence and scheduling. A serverless instance needs durable storage and a separate way to run pending deliveries.
