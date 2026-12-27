@@ -24,8 +24,9 @@ production release approval. See [compatibility](compatibility.md) and the
 
 ## Capture a consistent backup
 
-Preserve every key, version and value. The `/rooms` record includes all rooms,
-events, transaction IDs, sync positions and review deliveries. In shared rooms it also contains predecessor links, room receipts and pending sends. Preserve the `/federation/` records with it, including the queued transactions and signing identity. The `/session/`
+Preserve every key, version and value. For [per-event stores](storage.md#per-event-storage), save the `/rooms` head, every `/room-index/` and `/event/` row and their exact versions together. The head can contain an interrupted write. Start the restored copy offline and run `await storage.recover()` before serving. Check its format, position, room count and event count against your recovery point. The head alone is insufficient.
+
+In the legacy layout the `/rooms` record includes all rooms, events, transaction IDs, sync positions and review deliveries. In shared rooms it also contains predecessor links, room receipts and pending sends. Preserve the `/federation/` records with it, including the queued transactions and signing identity. The `/session/`
 and `/account/` records include device sessions, revocation generations and
 retired IDs. Keep the `/filter/` records so returning devices can reuse saved
 timeline limits. A chat replay cannot restore this state.
@@ -46,7 +47,7 @@ timeline limits. A chat replay cannot restore this state.
 
 ## Upgrade from the pre-notice format
 
-The local format in `ad6aa85` (PR #4) has no schema number. Its per-key
+For the legacy document adapter, the local format in `ad6aa85` (PR #4) has no schema number. Its per-key
 `version` is a concurrency guard. Leave it unchanged. No DDL, bulk rewrite or
 backfill is needed. The new reader treats a missing `notices` array as empty.
 The first edit that affects a joined reply author adds the array in the same

@@ -44,7 +44,7 @@ See [the Fastify and MIE ChimeraDB mount](examples/fastify/chimera.mjs) and [sto
 3. As Sam, POST `/_matrix/client/v3/join/{roomId}` with `{}`, then PUT `/_matrix/client/v3/rooms/{roomId}/send/m.room.message/txn-1` with `{"msgtype":"m.text","body":"Yes"}`. Encode each path parameter separately. Reuse the transaction ID only to retry the same send.
 4. As Alice, resume sync with `?since={next_batch}&timeout=10000`. Save the new cursor after applying the complete batch. Use the timeline's `prev_batch` with `/rooms/{roomId}/messages?dir=b&from={prev_batch}` for earlier events.
 
-This pilot stores all rooms for one server name in one bounded document, separate from device and account records. Each write commits events, state changes and deduplication keys together. At 8 MiB of room data new writes fail. Size limits, polling, shared history and cleanup of expired session records make this suitable only for small synthetic pilots.
+The [event storage adapter](docs/storage.md#per-event-storage) stores events separately in SQLite, MongoDB or MIE ChimeraDB. New native lab workspaces and the Fastify example use it. An existing installation can keep its original 8 MiB document or convert it offline. Room reads and message sends can load one room. Sync and some federation operations still read all rooms in the storage namespace. Use synthetic data and size the pilot accordingly.
 
 ## Preserve reply context
 

@@ -47,3 +47,7 @@ For an explicit rollback, run `bash activate.sh rollback` in the active release 
 Each application checks for pending deliveries in two workspaces at a time. Idle workspaces skip the two destination workers. A failed read still starts recovery, and a second attempt after 31 seconds covers transactions leased by the previous process. New messages schedule delivery independently of the startup scan.
 
 The Fastify preview uses a six-connection application pool. For the string IDs in its dedicated ChimeraDB collection, it uses a singleton `$in` filter and verifies the returned ID. This reduces JSON comparisons on ChimeraDB 0.1.0. It still scans the collection. Writes keep their original version checks. This tuning does not replace the planned per-event storage or a retention policy for expired workspaces.
+
+## Event storage upgrades
+
+New native workspaces use [per-event records](../../../docs/storage.md#per-event-storage). The synthetic loss exercise overlays all of these records for just one incoming transaction. Earlier workspaces keep their original format. Never migrate a live workspace in place. Back up all rows and all signing material before an upgrade. To retain access to new invitations when rolling back, use a release with the event adapter. A pre-adapter build can serve its original workspaces only. Keep new-format data intact for a compatible build. Do not run old and new writers together.

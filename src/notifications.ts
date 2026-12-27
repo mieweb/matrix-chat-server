@@ -49,11 +49,11 @@ export async function recordNotices(
 // concurrent worker can only claim it after its lease expires.
 export function delivery<S>(
   options: Options<S>,
-  key: string,
   read: () => Promise<{ data: State; version: number }>,
+  commit: (data: State, version: number) => Promise<boolean>,
   isActive: (id: string) => Promise<boolean>,
 ) {
-  const { push, storage, identity } = options
+  const { push, identity } = options
   return async function deliverPending() {
     if (!push) return 0
     const owner = randomUUID()
@@ -65,7 +65,7 @@ export function delivery<S>(
       const row = data.notices?.find((n) => n.deliveryId === deliveryId)
       if (!row?.pending || (row.lease && row.lease.expires > Date.now())) continue
       row.lease = { owner, expires: Date.now() + 30_000 }
-      if (!(await storage.compareAndSwap(key, version, JSON.stringify(data)))) continue
+      if (!(await commit(data, version))) continue
       const { roomId, editId, recipient } = row
       const room = data.rooms.find((r) => r.id === roomId)
       const localId = recipient.slice(1, recipient.indexOf(':'))
@@ -91,7 +91,7 @@ export function delivery<S>(
         if (ack?.lease?.owner !== owner) break
         ack.pending = false
         delete ack.lease
-        if (await storage.compareAndSwap(key, latest.version, JSON.stringify(latest.data))) break
+        if (await commit(latest.data, latest.version)) break
       }
     }
     return sent

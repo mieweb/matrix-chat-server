@@ -29,7 +29,7 @@ The [three-host test](../../../test/native-three.mjs) exercises a process outage
 
 This is a closed three-peer lab for invented conversations. All three TLS listeners bind to loopback on the same guest. Pinned peers and the host-approved roster replace discovery and dynamic membership. A late participant sends their first reply after the edit, with membership already installed. Anyone with a link can play any of its roles. A local synthetic session expires after one hour and a workspace link after 24 hours. Expiration stops access and retries. It does not erase the database rows. Keep real conversations and credentials out of the lab.
 
-The lab admits 2,048 active workspaces. The package's bounded room document is scoped by the invitation digest. The lab divides a budget of 500 timeline events among a workspace's rooms to leave capacity for two delivery receipts per event. The 8 MiB document and per-transaction size limits still apply. The private snapshot bridge is a separate, explicitly enabled experiment. Native delivery never falls back to it.
+The lab admits 2,048 active workspaces. Each invitation digest scopes its own [per-event store](../../../docs/storage.md#per-event-storage). Existing document-format invitations retain their original layout. The lab divides a budget of 500 timeline events among a workspace's rooms to leave capacity for two delivery receipts per event. Journal and per-transaction size limits still apply. The private snapshot bridge is a separate, explicitly enabled experiment. Native delivery never falls back to it.
 
 ## Verify
 

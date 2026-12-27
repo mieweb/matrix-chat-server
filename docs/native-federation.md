@@ -143,7 +143,7 @@ The result counts newly committed events. Retrying returns zero when the history
 2. Signed [backfill requests](https://spec.matrix.org/v1.20/server-server-api/#get_matrixfederationv1backfillroomid) walk predecessors. The host must already trust the destination and have a joined member on that server. Local-only rooms stay inaccessible. The host can further restrict reads with `federation.allowHistory(roomId, origin)`.
 3. The receiver verifies the original author of each event, including events relayed by another server. It applies only reachable events in parent-first order. Missing history, unauthorized events and invalid signatures fail the batch. No partially repaired timeline is published.
 
-Each page contains up to 100 events and 1 MiB. One repair accepts up to 64 pages, 2,048 missing events and 8 MiB of response payloads. The existing room document limit still applies. Only signed events retained since this upgrade are available for backfill. Earlier rows lack the original signatures and remain readable locally. An older gap without a signed copy requires a trusted backup. This is bounded recovery for the supported room version and event types.
+Each page contains up to 100 events and 1 MiB. One repair accepts up to 64 pages, 2,048 missing events and 8 MiB of response payloads. When using legacy storage the existing room document limit still applies. Only signed events retained since this upgrade are available for backfill. Earlier rows lack the original signatures and remain readable locally. An older gap without a signed copy requires a trusted backup. This is bounded recovery for the supported room version and event types.
 
 Run `sh test/with-document-dbs.sh --native` to restore an old snapshot of a disposable ChimeraDB collection, restart both hosts and race two repair workers. The test checks the missing edit, review status, private notice and push, then repeats recovery with a redacted predecessor.
 
@@ -158,7 +158,7 @@ The server signs [Matrix requests](https://spec.matrix.org/v1.20/server-server-a
 
 ## Bounds and failure handling
 
-- Shared rooms use the existing 8 MiB room document, including pending sends, notices and up to 1,024 inbound room transaction receipts per host. Each room permits 20 simultaneous graph tips. Persist the entire database and the corresponding signing key separately. Keep pending sends and backups as private as the messages.
+- Shared rooms support [event records](storage.md#per-event-storage) and legacy 8 MiB documents. Each host still accepts up to 1,024 inbound room transaction receipts per storage namespace. Each room permits 20 simultaneous graph tips. Persist the entire database and the corresponding signing key separately. Keep pending sends and backups as private as the messages.
 
 - The sender retains up to 100 pending transactions and 1,024 transaction IDs per originating server. Each wire body is limited to 64 KiB. Each flush handles up to 50 items for one destination. An abandoned lease can be retried after 30 seconds. Network retries preserve the transaction, message ID and timestamp.
 - The receiver records up to 1,024 transactions in an 8 MiB inbox shared by approved peers. Acknowledgement removes pending content and retains deduplication records. Unknown, expired and retired targets consume a receipt without disclosing account status. Each sync returns up to 100 messages for its device.
