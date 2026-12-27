@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, Download, Files, Link2, SlidersHorizontal, Upload, X } from 'lucide-react'
 import { archiveRequest, labPath } from './client.mjs'
+import { Membership } from './membership.jsx'
 import { names, NetworkControls } from './network.jsx'
 
 export const guestFor = (room, actor) => room.people.find((p) => p.id !== actor) ?? room.people[0]
@@ -173,7 +174,12 @@ function Dialog({ lab, room, actor, messages, network, close }) {
           )}
         </p>
       </div>
-      {native && <NetworkControls network={network} />}
+      {native && (
+        <>
+          <NetworkControls network={network} />
+          <Membership space={lab.space} roomId={room.id} mode={network.state?.mode} />
+        </>
+      )}
       <h3>Invite someone</h3>
       <div className="d-controls">
         <label>

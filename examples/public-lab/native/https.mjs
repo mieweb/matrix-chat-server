@@ -5,6 +5,7 @@ import { createServer, request } from 'node:https'
 import { X509Certificate } from 'node:crypto'
 import { once } from 'node:events'
 
+export const membershipPath = '/_lab/membership'
 export const networkPath = '/_lab/network'
 export const setupPath = '/_lab/initial-state'
 export const clientPath = '/_matrix/client/v3/'
@@ -83,6 +84,10 @@ export async function listen(config, handlers) {
         if (!signed && !source) return reply(403, '{}')
         if (!['GET', 'PUT'].includes(method)) return reply(405, '{}')
         const raw = method === 'PUT' ? await bytes(req, signed ? 65536 : 256 * 1024) : undefined
+        if (url === membershipPath && method === 'PUT' && handlers.membership) {
+          const answer = await handlers.membership(JSON.parse(raw.toString('utf8')), source)
+          return reply(200, JSON.stringify(answer))
+        }
         if (url === networkPath && method === 'PUT') {
           const answer = await handlers.network(JSON.parse(raw.toString('utf8')))
           return reply(200, JSON.stringify(answer))

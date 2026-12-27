@@ -7,6 +7,7 @@ import { clientEvent, countersignPdu, redactedPdu, signPdu, verifyPdu, type Pdu 
 import type { Signer } from './signing.js'
 
 export interface Graph {
+  dynamic?: boolean
   /** Exact signed events retained for authenticated history reads. Older stores have links only. */
   pdus?: Record<string, Pdu>
   base: string
@@ -26,19 +27,21 @@ const levels = 'm.room.power_levels'
 const rules = 'm.room.join_rules'
 const history = 'm.room.history_visibility'
 const guest = 'm.room.guest_access'
-type Candidate = Pick<RoomEvent, 'sender' | 'type' | 'state_key'>
+type Candidate = Pick<RoomEvent, 'sender' | 'type' | 'state_key' | 'content'>
 type Pin = { keyId: string; publicKey: string }
 
 function state(room: Room, type: string, key = '') {
   return room.events.findLast((e) => e.type === type && e.state_key === key)
 }
 
-// Room version 11. Membership is fixed once the host installs the signed chain.
-// No conflicting state branches, third-party invites or restricted joins.
+// Version 11 auth event selection for invite-only rooms.
 function authIds(room: Room, next: Candidate) {
   if (next.type === create) return []
   const refs = [state(room, create), state(room, levels), state(room, member, next.sender)]
-  if (next.type === member) refs.push(state(room, member, next.state_key), state(room, rules))
+  if (next.type === member) {
+    refs.push(state(room, member, next.state_key))
+    if (next.content.membership !== 'leave') refs.push(state(room, rules))
+  }
   return [...new Set(refs.flatMap((e) => (e ? [e.event_id] : [])))]
 }
 
@@ -70,27 +73,27 @@ function depth(room: Room, parents: string[]) {
   )
 }
 
+export function template(room: Room, event: Omit<RoomEvent, 'room_id' | 'event_id' | 'unsigned'>) {
+  const prev_events = room.graph!.heads
+  return {
+    ...event,
+    room_id: room.id,
+    prev_events,
+    auth_events: authIds(room, event),
+    depth: depth(room, prev_events),
+  }
+}
+
 export function signNext(
   room: Room,
   event: Omit<RoomEvent, 'room_id' | 'event_id' | 'unsigned'>,
   server: string,
   signer: Signer,
 ) {
-  const prev_events = room.graph!.heads
-  return signPdu(
-    {
-      ...event,
-      room_id: room.id,
-      prev_events,
-      auth_events: authIds(room, event),
-      depth: depth(room, prev_events),
-    },
-    server,
-    signer,
-  )
+  return signPdu(template(room, event), server, signer)
 }
 
-function checkLinks(room: Room, pdu: Pdu) {
+export function checkLinks(room: Room, pdu: Pdu) {
   const auth = authIds(room, pdu)
   requireRoom(
     pdu.room_id === room.id &&
@@ -230,8 +233,7 @@ function addState(room: Room, pdu: Pdu) {
   room.graph!.base = event.event_id
 }
 
-// Only the host may stage or approve initial state. No network ingress or
-// client route can install a room, replace its membership or import history.
+// Fixed provisioning and dynamic joins share the signed v11 creation policy.
 export function roomSetup(
   server: string,
   signer: Signer,
@@ -259,9 +261,11 @@ export function roomSetup(
     const parts = userParts(user)
     requireRoom(parts.server === server && (await active(parts.id)))
   }
-  async function createRoom(creator: string, invitees: readonly string[]) {
+  async function createRoom(creator: string, invitees: readonly string[], dynamic = false) {
     await local(creator)
-    requireRoom(Array.isArray(invitees) && invitees.length > 0 && invitees.length <= 29)
+    requireRoom(
+      Array.isArray(invitees) && (dynamic || invitees.length > 0) && invitees.length <= 29,
+    )
     const room = blank('!' + randomBytes(18).toString('base64url') + ':' + server, creator)
     const result: Pdu[] = []
     function add(type: string, content: Content, state_key = '') {
@@ -333,5 +337,22 @@ export function roomSetup(
     room.graph!.destinations = [...hosts]
     return room
   }
-  return { create: createRoom, join, approved }
+  function dynamicBase(state: readonly Pdu[]) {
+    const { room } = verify(state.slice(0, 6))
+    // Pin the exact power and visibility policy used by dynamic rooms.
+    requireRoom(
+      room.events.map((e) => e.type).join() ===
+        [create, member, levels, rules, history, guest].join(),
+    )
+    requireRoom(room.events[2].content.kick === 50)
+    room.graph!.dynamic = true
+    return room
+  }
+  return {
+    create: createRoom,
+    join,
+    approved,
+    dynamicBase,
+    createDynamic: async (creator: string) => dynamicBase(await createRoom(creator, [], true)),
+  }
 }

@@ -62,8 +62,16 @@ export async function networkRequest(space, roomId, mode, localOnly, signal) {
   if (mode === 'repair') data.repair = true
   else if (mode) data.mode = mode
   else if (localOnly) data.localOnly = true
+  return controlRequest(data, signal)
+}
+
+export function membershipRequest(space, roomId, membership, signal) {
+  return controlRequest({ space, roomId, membership }, signal)
+}
+
+async function controlRequest(data, signal) {
   const result = await labRequest('network', JSON.stringify(data), {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(data.membership ? 35000 : 20000)]),
   })
   if (!result.ok) throw new Error('Network simulation unavailable')
   return result.json()

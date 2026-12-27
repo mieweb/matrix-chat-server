@@ -5,6 +5,7 @@ import type { Storage } from './storage.js'
 
 export interface State extends RoomData {
   notices?: NoticeRow[]
+  invitations?: import('./federation/membership.js').Invitation[]
   roomReceipts?: Record<string, string>
   positions: Record<string, number>
 }

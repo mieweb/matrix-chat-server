@@ -1,0 +1,171 @@
+import { hash } from '../scenarios.mjs'
+import { call, membershipPath } from './https.mjs'
+
+// The synthetic workspace owns one additional, separate room. The control
+// channel chooses an action and routes the opaque room ID. Only signed
+// Matrix requests carry invitations, state, history and membership changes.
+const invalid = () => Object.assign(Error('Membership step unavailable'), { status: 409 })
+const assert = (value) => {
+  if (!value) throw invalid()
+}
+const steps = {
+  create: ['empty'],
+  invite: ['created', 'left', 'removed'],
+  join: ['invited'],
+  leave: ['joined'],
+  kick: ['joined'],
+}
+const next = {
+  create: 'created',
+  invite: 'invited',
+  join: 'joined',
+  leave: 'left',
+  kick: 'removed',
+}
+export const exerciseScope = (scope) => hash('membership/' + scope)
+const uid = (scope, engine) => 'sc_user_' + hash(scope + '/member/' + engine).slice(0, 32)
+export function membershipExercise({
+  engine,
+  config,
+  storage,
+  directory,
+  runtime,
+  register,
+  connected,
+  token,
+}) {
+  const active = new Set()
+  const server = (name) => config.peers[name].serverName
+  const user = (scope, name) => '@' + uid(scope, name) + ':' + server(name)
+
+  async function local({ scope, action, id }, source) {
+    assert(/^[a-f0-9]{64}$/.test(scope))
+    const workspace = await directory(scope)
+    assert(workspace)
+    if (action === 'status' || Object.hasOwn(steps, action)) {
+      assert(engine === 'fastify')
+      return run(scope, action, workspace.expires)
+    }
+    if (action === 'ready') {
+      assert(source === 'fastify' && connected(scope))
+      return {}
+    }
+    // These private operations are only dispatched by the coordinator.
+    assert(
+      source === 'fastify' &&
+        connected(scope) &&
+        typeof id === 'string' &&
+        id.endsWith(':' + server('fastify')),
+    )
+    if (action === 'register') {
+      await register(id, scope, workspace.expires, true)
+      return {}
+    }
+    const chat = runtime(exerciseScope(scope), workspace.expires, false, true)
+    const members = chat.federation.rooms.membership
+    const me = user(scope, engine)
+    if (action === 'accept') {
+      await members.join(id, me)
+    } else if (action === 'depart') {
+      await members.leave(id, me)
+    } else if (action === 'drain') {
+      for (const name of ['fastify', 'hono', 'meteor'])
+        if (name !== engine) await chat.federation.flush(server(name))
+      assert((await chat.federation.pending()) === 0)
+    } else if (action === 'inspect' || action === 'observer') {
+      // Read through the same client and authorization boundary as a user.
+      const bearer = await token(chat, exerciseScope(scope), uid(scope, engine))
+      const base = 'https://local/_matrix/client/v3/rooms/' + encodeURIComponent(id) + '/'
+      const headers = { authorization: 'Bearer ' + bearer }
+      const response = await chat.handle(
+        new Request(
+          base +
+            'state/m.room.member/' +
+            encodeURIComponent(user(scope, action === 'observer' ? 'hono' : 'meteor')) +
+            '?format=event',
+          { headers },
+        ),
+      )
+      if (response.status === 200) {
+        const e = await response.json()
+        return { member: e.content.membership, id: e.event_id, by: e.sender }
+      }
+      assert(response.status === 403 || response.status === 404)
+      return {
+        denied: true,
+        invited: (await members.invites(me)).some((item) => item.room_id === id),
+      }
+    } else throw invalid()
+    return {}
+  }
+  function on(host, body) {
+    return engine === host
+      ? local(body, engine)
+      : call(config, host, membershipPath, { method: 'PUT', body })
+  }
+  async function run(scope, action, expires) {
+    const key = 'native/' + scope + '/membership'
+    const read = async () => {
+      const row = await storage.read(key)
+      return { version: row?.version ?? 0, state: row ? JSON.parse(row.data) : { stage: 'empty' } }
+    }
+    if (action === 'status') return (await read()).state
+    assert(!active.has(scope) && connected(scope))
+    active.add(scope)
+    try {
+      let { version, state } = await read()
+      assert(steps[action]?.includes(state.stage))
+      // A restarted host may have forgotten a partition that its peers
+      // still enforce. Verify all links before committing any change.
+      await Promise.all(['hono', 'meteor'].map((host) => on(host, { scope, action: 'ready' })))
+      const chat = runtime(exerciseScope(scope), expires, false, true)
+      const members = chat.federation.rooms.membership
+      const creator = user(scope, 'fastify')
+      const sam = user(scope, 'meteor')
+      // Keep the ID on a failed setup so a retry can resume the same room.
+      if (action === 'create' && !state.roomId) {
+        state.roomId = await members.create(creator)
+        assert(await storage.compareAndSwap(key, version++, JSON.stringify(state)))
+      }
+      const id = state.roomId
+      const step = (host, command) => on(host, { scope, id, action: command })
+      if (action === 'create') {
+        for (const host of ['fastify', 'hono', 'meteor']) await step(host, 'register')
+        // A previous attempt may have committed the remote join before its
+        // acknowledgement was lost. Resume that join, never replace it.
+        if ((await step('fastify', 'observer')).member !== 'join')
+          await members.invite(id, creator, user(scope, 'hono'))
+        await step('hono', 'accept')
+      } else {
+        if (action === 'invite') await members.invite(id, creator, sam)
+        if (action === 'join') await step('meteor', 'accept')
+        if (action === 'leave') await step('meteor', 'depart')
+        if (action === 'kick' && (await step('fastify', 'inspect')).member !== 'leave')
+          await members.kick(id, creator, sam)
+        await step(action === 'leave' ? 'meteor' : 'fastify', 'drain')
+        const [alex, jordan, remote] = await Promise.all(
+          ['fastify', 'hono', 'meteor'].map((name) => step(name, 'inspect')),
+        )
+        assert(alex.id && alex.id === jordan.id)
+        if (action === 'invite') assert(alex.member === 'invite' && remote.denied && remote.invited)
+        if (action === 'join') assert(alex.member === 'join' && remote.id === alex.id)
+        if (action === 'kick' || action === 'leave')
+          assert(alex.member === 'leave' && remote.denied && !remote.invited)
+      }
+      const result = { stage: next[action], roomId: id }
+      assert(await storage.compareAndSwap(key, version, JSON.stringify(result)))
+      return result
+    } finally {
+      active.delete(scope)
+    }
+  }
+  function request({ space, roomId, membership, ...extra }) {
+    assert(
+      !Object.keys(extra).length &&
+        typeof membership === 'string' &&
+        (membership === 'status' || Object.hasOwn(steps, membership)),
+    )
+    return on('fastify', { scope: hash(space), action: membership })
+  }
+  return { local, request }
+}
