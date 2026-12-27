@@ -22,7 +22,7 @@ function host(serverName, id) {
   return { serverName, id, signer, pin, user: '@' + id + ':' + serverName }
 }
 
-async function pair() {
+async function pair(allowHistory) {
   const alice = host('a.test', 'alice'),
     sam = host('b.test', 'sam')
   for (const h of [alice, sam]) {
@@ -35,7 +35,7 @@ async function pair() {
         serverName: h.serverName,
         storage,
         identity: { authenticate: (id) => ({ id }), isActive: (id) => id === h.id },
-        federation: { signer: h.signer, peers: [other.pin], rooms },
+        federation: { signer: h.signer, peers: [other.pin], rooms, allowHistory },
       })
     h.chat = h.start()
     h.api = h.chat.federation.rooms
@@ -316,4 +316,154 @@ test('reordered and repeated federation transactions converge without confirming
   const fresh = await sam.send(reconfirmationFor(await sam.view(), [reply]), RECONFIRM)
   await alice.received((await sam.pending()).slice(-1))
   assert.equal((await compare()).metadata.reconfirmationId, fresh)
+})
+
+// Use the real signed HTTP handlers in memory so a test can reorder, truncate
+// or corrupt a peer's response independently of the HTTPS transport.
+function historyPeer(alice, sam, transform = (x) => x) {
+  const signed = async (uri, status = 200) => {
+    const auth = authorization(
+      { origin: sam.serverName, destination: alice.serverName, method: 'GET', uri },
+      sam.signer,
+    )
+    const response = await alice.chat.handle(
+      new Request('https://' + alice.serverName + uri, { headers: { authorization: auth } }),
+    )
+    assert.equal(response.status, status, uri)
+    return transform(await response.json())
+  }
+  const remote = { ...alice.pin, signed }
+  const receiver = sharedRooms(
+    sam.serverName,
+    sam.storage,
+    sam.signer,
+    (name) => {
+      assert.equal(name, alice.serverName)
+      return remote
+    },
+    async () => true,
+    async () => {},
+  )
+  return { signed, receiver, repair: (room) => receiver.api.repair(room, alice.serverName) }
+}
+
+test('history requires a signed request from a joined peer, a specific room and bounded parameters', async () => {
+  const { alice, sam, room } = await pair()
+  const id = await alice.send(text('Only in this room'))
+  const route = '/_matrix/federation/v1/backfill/' + encodeURIComponent(room)
+  const params = '?v=' + encodeURIComponent(id) + '&limit=1'
+  const { signed } = historyPeer(alice, sam)
+  const res = await alice.chat.handle(new Request('https://a.test' + route + params))
+  assert.equal(res.status, 401)
+  assert.deepEqual((await signed(route + params)).pdus.map(eventId), [id])
+  await signed(route + params + '&limit=2', 400)
+  await signed(route + '?limit=1&v=__proto__', 400)
+  await signed(route + '?limit=0&v=' + encodeURIComponent(id), 400)
+  await signed('/_matrix/federation/v1/backfill/%21elsewhere%3Aa.test' + params, 403)
+  const local = await alice.request('createRoom', 'POST', {
+    creation_content: { 'm.federate': false },
+  })
+  await signed('/_matrix/federation/v1/backfill/' + encodeURIComponent(local.room_id) + params, 403)
+  const hash = await alice.api.join(await sam.api.create(sam.user, [alice.user]), alice.user)
+  const other = await alice.api.install(hash)
+  await signed('/_matrix/federation/v1/backfill/' + encodeURIComponent(other) + params, 404)
+})
+
+test('recovery follows only signed predecessors across multiple reordered pages and parallel heads', async () => {
+  const { alice, sam, room } = await pair()
+  const first = await alice.send(text('First'))
+  const next = await alice.send(text('Second'))
+  const [a, b] = await alice.pending()
+  const fork = change(a, alice, { content: text('Different branch'), origin_server_ts: 1 })
+  const { repair } = historyPeer(alice, sam, (reply) => {
+    if (!reply.pdus) return { ...reply, 'org.mieweb.forward_extremities': [eventId(fork), next] }
+    const firstPage = reply.pdus.some((p) => eventId(p) === next)
+    return { ...reply, pdus: firstPage ? [b, fork] : [...reply.pdus].reverse() }
+  })
+  assert.equal(await repair(room), 3)
+  assert.deepEqual(
+    new Set((await sam.view()).map((row) => row.id)),
+    new Set([first, next, eventId(fork)]),
+  )
+  assert.equal(await repair(room), 0)
+  assert.equal(await sam.chat.federation.pending(), 0)
+})
+
+test('unverifiable, unrelated and incomplete recovery pages never partially commit', async () => {
+  const { alice, sam, room } = await pair()
+  await alice.send(text('First'))
+  await alice.send(text('Next'))
+  const [a, b] = await alice.pending()
+  const unrelated = change(a, alice, { content: text('Unrelated') })
+  const corrupted = structuredClone(a)
+  corrupted.content.body = 'Replaced by intermediary'
+  const wrongRoom = change(a, alice, { room_id: '!other:a.test' })
+  for (const pdus of [[b, corrupted], [b, wrongRoom], [b], [], [b, { ...a, content: {} }]]) {
+    const { repair } = historyPeer(alice, sam, (reply) => (reply.pdus ? { ...reply, pdus } : reply))
+    await assert.rejects(repair(room))
+    assert.deepEqual(await sam.view(), [])
+  }
+  const { repair } = historyPeer(alice, sam, (reply) =>
+    reply.pdus ? { ...reply, pdus: [unrelated, a, b] } : reply,
+  )
+  assert.equal(await repair(room), 2)
+  assert.deepEqual(
+    (await sam.view()).map((r) => r.text),
+    ['First', 'Next'],
+  )
+})
+
+test('backfill never exports erased text and requires the signed redaction before importing its empty predecessor', async () => {
+  const { alice, sam, room } = await pair()
+  const id = await alice.send(text('Deleted forever'))
+  await alice.send({ redacts: id }, 'm.room.redaction')
+  const { repair } = historyPeer(alice, sam, (reply) => {
+    assert.ok(!JSON.stringify(reply).includes('Deleted forever'))
+    return reply
+  })
+  assert.equal(await repair(room), 2)
+  assert.equal(
+    (await sam.timeline()).find((e) => e.event_id === id).unsigned.redacted_because.type,
+    'm.room.redaction',
+  )
+  assert.deepEqual(await sam.view(), [])
+})
+
+test('an asynchronous history policy must explicitly approve the signed reader', async () => {
+  const { alice, sam, room } = await pair(async () => false)
+  const id = await alice.send(text('Blocked'))
+  const uri =
+    '/_matrix/federation/v1/backfill/' +
+    encodeURIComponent(room) +
+    '?limit=1&v=' +
+    encodeURIComponent(id)
+  await historyPeer(alice, sam).signed(uri, 403)
+})
+
+test('a missing erased parent retrieves its proof from behind the blocked transaction', async () => {
+  const { alice, sam } = await pair()
+  const erased = await alice.send(text('Deleted'))
+  const next = await alice.send(text('Keep this'))
+  await alice.send({ redacts: erased }, 'm.room.redaction')
+  const [, child, redaction] = await alice.pending()
+  const { receiver } = historyPeer(alice, sam, (reply) => {
+    assert.ok(!JSON.stringify(reply).includes('Deleted'))
+    const stripped = reply.pdus?.find((e) => eventId(e) === erased)
+    if (stripped) stripped.untrustedExtension = 'Must not survive'
+    return reply
+  })
+  const receive = (pdu) =>
+    receiver.receive(alice.serverName, randomUUID(), {
+      origin: alice.serverName,
+      origin_server_ts: Date.now(),
+      pdus: [pdu],
+    })
+  assert.deepEqual(await receive(child), { pdus: { [next]: {} } })
+  assert.deepEqual(
+    (await sam.view()).map((row) => row.text),
+    ['Keep this'],
+  )
+  assert.ok(!(await sam.storage.read(sam.serverName + '/rooms')).data.includes('Must not survive'))
+  await receive(redaction)
+  assert.equal((await sam.timeline()).filter((e) => e.type === 'm.room.redaction').length, 1)
 })

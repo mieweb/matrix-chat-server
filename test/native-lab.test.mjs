@@ -233,3 +233,73 @@ test('a simulation expires without a browser, restoring only the affected worksp
     status: 400,
   })
 })
+
+test('one simulated loss is specific to a verified message, one room and one workspace', async () => {
+  const scope = 'b'.repeat(64)
+  const roomId = '!demo'
+  const peers = {
+    hono: { serverName: 'h' },
+    fastify: { serverName: 'f' },
+    meteor: { serverName: 'm' },
+  }
+  const pulls = []
+  const links = simulation(
+    { peers },
+    'meteor',
+    async () => ({ expires: Date.now() + 700000, rooms: [{ id: roomId }] }),
+    () => ({
+      federation: {
+        pending: async () => 0,
+        rooms: {
+          repair: async (id, peer) => {
+            pulls.push([id, peer])
+            return peer === 'h' ? 1 : 0
+          },
+        },
+      },
+    }),
+  )
+  const expiresAt = Date.now() + 60000
+  const control = (options) => links.local({ scope, roomId, ...options })
+  const delivery = (id, type, verified, target = scope) =>
+    links.deliver(target, { origin: 'h', pdus: [{ type, room_id: id }] }, async (sandbox) => ({
+      ok: verified,
+      sandbox,
+    }))
+  await assert.rejects(control({ mode: 'gap', roomId: '!other', expiresAt }), { status: 400 })
+  await control({ mode: 'gap', expiresAt })
+  assert.equal((await delivery(roomId, 'm.room.redaction', true)).sandbox, false)
+  assert.equal((await delivery('!other', 'm.room.message', true)).sandbox, false)
+  assert.equal((await delivery(roomId, 'm.room.message', true, 'c'.repeat(64))).sandbox, false)
+  assert.equal((await delivery(roomId, 'm.room.message', false)).sandbox, true)
+  assert.equal((await control()).missed, false)
+  assert.equal((await delivery(roomId, 'm.room.message', true)).sandbox, true)
+  assert.equal((await control()).missed, true)
+  assert.equal((await delivery(roomId, 'm.room.message', true)).sandbox, false)
+  await control({ mode: 'gap', expiresAt })
+  await assert.rejects(
+    links.deliver(
+      scope,
+      { origin: 'h', pdus: [{ type: 'm.room.message', room_id: roomId }] },
+      async () => {
+        await control({ mode: 'offline', expiresAt })
+        return { ok: true }
+      },
+    ),
+    { status: 503 },
+  )
+  await assert.rejects(control({ repair: true }), { status: 400 })
+  assert.deepEqual(pulls, [])
+  await control({ mode: 'connected' })
+  assert.equal((await control({ repair: true })).recovered, 1)
+  assert.deepEqual(pulls, [
+    [roomId, 'h'],
+    [roomId, 'f'],
+  ])
+  for (const extras of [
+    { repair: false },
+    { repair: true, localOnly: true },
+    { repair: true, mode: 'connected' },
+  ])
+    await assert.rejects(links.network({ space: 'test', roomId, ...extras }), { status: 400 })
+})

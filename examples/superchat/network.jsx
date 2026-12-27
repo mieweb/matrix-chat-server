@@ -7,6 +7,7 @@ const labels = {
   connected: 'All links open',
   offline: 'All servers isolated',
   slow: '3 s delay',
+  gap: 'Meteor delivery test',
   mixed: 'Partial connection',
 }
 function describe(mode) {
@@ -24,11 +25,13 @@ export function useNetwork(lab, room, actor) {
   const [state, setState] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [recovery, setRecovery] = useState('')
   const [expanded, setExpanded] = useState(false)
   const refresh = useRef(null)
   const space = lab?.space
   useEffect(() => {
     if (!enabled) return
+    setRecovery('')
     let timer, current
     async function update(mode, inspect = false) {
       clearTimeout(timer)
@@ -37,6 +40,7 @@ export function useNetwork(lab, room, actor) {
       current = controller
       if (mode) {
         setBusy(true)
+        setRecovery('')
         setError('')
       }
       try {
@@ -48,6 +52,16 @@ export function useNetwork(lab, room, actor) {
           controller.signal,
         )
         if (controller.signal.aborted) return
+        if (mode === 'repair') {
+          const count = result.recovered
+          setRecovery(
+            count == null
+              ? 'Some servers could not check their history. Restore all links and retry.'
+              : count === 0
+                ? 'No events added. Compare all to check for differences.'
+                : `Recovered ${count.toLocaleString()} ${count === 1 ? 'event' : 'events'}. Compare all to verify.`,
+          )
+        }
         setState(result)
         setError('')
       } catch {
@@ -80,6 +94,7 @@ export function useNetwork(lab, room, actor) {
     error,
     busy,
     expanded,
+    recovery,
     setExpanded,
     home,
     blocked,
@@ -126,6 +141,24 @@ const links = [
   ['fastify', 'meteor'],
 ]
 
+function hostStatus(name, { pending, mode }, state) {
+  if (pending === null) return 'Unavailable'
+  if (mode === 'offline' || mode === name) return 'Isolated'
+  if (mode === 'slow') return 'Delayed'
+  if (mode === 'gap' && name === 'meteor' && state.gapHere)
+    return state.missed ? '1 missed' : 'Test armed'
+  return 'Online'
+}
+
+function historyHint(state) {
+  if (state?.mode !== 'gap')
+    return 'Simulate one lost delivery to Meteor in this room. Repair checks all three servers for missing events.'
+  if (!state.gapHere) return 'The delivery test is active in another room.'
+  if (state.missed)
+    return 'Meteor missed one delivery. Compare all, restore the network, then repair history before sending again.'
+  return 'Send one message or edit as Alex or Jordan. Meteor will acknowledge it without saving it.'
+}
+
 function Diagram({ state, busy, update }) {
   const hosts = Object.fromEntries(state.hosts.map((host) => [host.engine, host]))
   return (
@@ -151,15 +184,8 @@ function Diagram({ state, busy, update }) {
         })}
       </svg>
       {Object.entries(positions).map(([name, [x, y]]) => {
-        const { pending, mode } = hosts[name]
-        const status =
-          pending === null
-            ? 'Unavailable'
-            : mode === 'offline' || mode === name
-              ? 'Isolated'
-              : mode === 'slow'
-                ? 'Delayed'
-                : 'Online'
+        const { pending } = hosts[name]
+        const status = hostStatus(name, hosts[name], state)
         return (
           <button
             key={name}
@@ -183,7 +209,7 @@ function Diagram({ state, busy, update }) {
 }
 
 export function NetworkControls({ network }) {
-  const { expanded, setExpanded, error, busy, state, update } = network
+  const { expanded, setExpanded, error, busy, state, update, recovery } = network
   return (
     <section className="d-network">
       <button
@@ -255,6 +281,18 @@ export function NetworkControls({ network }) {
             : 'Simulations last 10 minutes. Latency adds a 3 s delay.'}{' '}
           Queued deliveries resume when links reopen.
         </p>
+        <details open={state?.mode === 'gap' || !!recovery}>
+          <summary>Missing history</summary>
+          <p role="status">{recovery || historyHint(state)}</p>
+          <div className="d-controls">
+            <button disabled={busy || state?.mode !== 'connected'} onClick={() => update('gap')}>
+              Simulate lost delivery
+            </button>
+            <button disabled={busy || state?.mode !== 'connected'} onClick={() => update('repair')}>
+              Repair history
+            </button>
+          </div>
+        </details>
       </div>
     </section>
   )

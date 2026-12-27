@@ -273,6 +273,7 @@ async function partition(t, urls, { space, id, root, samId, clients }) {
   assert.ok(split.expiresAt > Date.now() && split.expiresAt <= Date.now() + 600000)
   assert.equal((await network(undefined, 2)).mode, 'meteor')
   await proxy.send(message, text('Cannot proxy through a broken link'), 409)
+  await request(urls[2], path, { ...address, repair: true }, {}, 409)
 
   const edit = await editQuestion(alex, root, 'Can you cover my shift on Friday?')
   const changed = await jordan.until(edit)
@@ -362,6 +363,33 @@ async function partition(t, urls, { space, id, root, samId, clients }) {
   await restore()
   t.diagnostic(
     'Three fully isolated hosts accepted local writes, converged without resending, and delivered delayed messages to both peers.',
+  )
+  // A lost queue entry cannot be fixed by flushing again. No later event
+  // can trigger predecessor recovery during this explicit history check.
+  assert.equal((await network('gap', 1)).mode, 'gap')
+  const wording = 'Can you cover both shifts next weekend?'
+  const missing = await editQuestion(alex, root, wording)
+  const changedAgain = await jordan.until(missing)
+  assert.equal(changedAgain.find((r) => r.id === root.id).text, wording)
+  const deadline = Date.now() + 60000
+  while (true) {
+    const status = await network()
+    if (status.missed && status.hosts.every((host) => host.pending === 0)) break
+    if (Date.now() >= deadline) throw Error('Missed delivery was not acknowledged')
+    await delay(100)
+  }
+  await network('connected')
+  assert.deepEqual(await compare(), ['meteor'])
+  assert.equal(review(await sam.until(), yes.id), 'reconfirmed')
+  const repair = () => request(urls[1], path, { ...address, repair: true })
+  assert.equal((await repair()).recovered, 1)
+  const recovered = await sam.until(missing)
+  assert.equal(review(recovered, yes.id), 'needs_review')
+  assert.deepEqual(recovered, changedAgain)
+  assert.deepEqual(await compare(), [])
+  assert.equal((await repair()).recovered, 0)
+  t.diagnostic(
+    'With every delivery acknowledged, Meteor still lacked the final edit. An explicit signed history pull recovered it once and invalidated the prior confirmation without a further message.',
   )
 }
 

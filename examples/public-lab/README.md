@@ -32,6 +32,15 @@ Select any single server to isolate it, **Disconnect all** for three independent
 
 The browser stays connected to the selected app. If the role writes through a different app across a broken link, the conversation becomes read-only and offers a link back to the role’s home server. The [simulation protocol](native/README.md#network-simulation) keeps diagnostic reads available during the exercise.
 
+### Recover an edit with empty delivery queues
+
+1. Open **Coffee after standup** as Alex on Fastify and invite Sam on Meteor and Jordan on Hono. With all links open and queues empty, use **Tools → Network simulation → Missing history → Simulate lost delivery**.
+2. As Alex, edit the question once. Jordan should see the edit while Sam still sees the earlier wording. Wait for **Meteor missed one delivery** and zero queued deliveries. Avoid sending another message, since a later event can trigger automatic recovery.
+3. Select **Restore network**, then **Compare all**. Meteor should still be different. The sender already received an acknowledgement.
+4. Under **Missing history**, choose **Repair history**. Check that one event was recovered, Sam sees the edit, and earlier replies need review. **Compare all** should now match. A second repair should add zero events.
+
+This exercise uses a disposable copy of Meteor’s room store for one incoming delivery. The original event stays on the sender and the other peer. [How recovery works](native/README.md#missing-history).
+
 ## How the demo shares rooms
 
 All three applications run [the packed TypeScript homeserver](native/README.md) with their own keys, application sessions, history and delivery queues. The host provisions fixed room membership. Each participant writes through their owning application. For example, Sam keeps a Meteor Matrix ID even when reading through Hono. A signed Matrix transaction carries the new event from Meteor directly to Fastify and Hono. Each server independently verifies and persists it. All three peer endpoints stay on the guest's loopback network. The gateway exposes a limited set of demo operations.

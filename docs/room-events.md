@@ -14,7 +14,7 @@ The [Matrix signing rules](https://spec.matrix.org/v1.20/server-server-api/#sign
 
 For messages and `org.mieweb.superchat.reconfirm`, the redacted content is empty. The signed hash still covers the text, reply IDs and precise revisions the author accepted. Changing any of these invalidates verification. Adding a countersignature leaves the event ID unchanged. The client receives this derived ID along with the original timestamp.
 
-This pilot requires complete incoming events. It rejects a content-hash mismatch and cannot ingest an already scrubbed historical event through backfill. Sending a new, authorized `m.room.redaction` event uses a separate path. Its target lives in `content.redacts`.
+Incoming transactions require complete events and matching content hashes. During [history repair](native-federation.md#recover-missing-history), an erased message or reconfirmation may arrive with empty content. Its signed reference and original hash must still verify, and the same commit must establish an authorized redaction. This preserves predecessor links without restoring deleted text or granting consent. Sending a new, authorized `m.room.redaction` event uses a separate path. Its target lives in `content.redacts`.
 
 ## Independent test vectors
 

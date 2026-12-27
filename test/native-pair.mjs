@@ -393,3 +393,88 @@ test('native Fastify rooms carry edits, one-tap and bulk review across a restart
     'Concurrent redaction · both SuperChat views hide the premise and its edit. The next message arrived.',
   )
 })
+
+test('repair acknowledged history after a stale database restore, without a resend', async (t) => {
+  const { one, two, restart } = await pair(t, true)
+  const alice = await participant(one, 'alice')
+  const sam = await participant(two, 'sam')
+  const state = await two.chat.federation.rooms.join(
+    await one.chat.federation.rooms.create(alice.id, [sam.id]),
+    sam.id,
+  )
+  const room = await one.chat.federation.rooms.install(state)
+  await two.chat.federation.rooms.install(state)
+  const path = 'rooms/' + encodeURIComponent(room) + '/'
+  const send = async (user, body) =>
+    (await user.call(path + 'send/m.room.message/' + randomUUID(), { msgtype: 'm.text', ...body }))
+      .event_id
+  const flush = () => one.chat.federation.flush(two.serverName)
+  const recover = () => two.chat.federation.rooms.repair(room, one.serverName)
+  const events = async () => (await sam.sync()).rooms.join[room].timeline.events
+  const question = await send(alice, { body: 'Coffee?' })
+  assert.equal(await flush(), 1)
+  const yes = await send(sam, {
+    body: 'Yes',
+    [CONTEXT]: [{ event_id: question, revision_id: question }],
+  })
+  assert.equal(await two.chat.federation.flush(one.serverName), 1)
+  // Only this test's disposable collection is ever rewound. Preserve the
+  // current compare-and-swap version as a real snapshot restore must do.
+  const db = () => createDocumentStorage(two.db.db().collection(two.collection))
+  const key = two.serverName + '/rooms'
+  async function checkpoint() {
+    const saved = await db().read(key)
+    return async () => {
+      const current = await db().read(key)
+      assert.equal(await db().compareAndSwap(key, current.version, saved.data), true)
+      assert.equal(await one.chat.federation.pending(), 0)
+    }
+  }
+  const rewind = await checkpoint()
+  const before = await sam.sync()
+  const revised = await send(alice, {
+    body: '* Cover my shift?',
+    'm.new_content': { msgtype: 'm.text', body: 'Cover my shift?' },
+    'm.relates_to': { rel_type: 'm.replace', event_id: question },
+  })
+  assert.equal(await flush(), 1)
+  await rewind()
+  await restart()
+  assert.equal(await flush(), 0)
+  assert.ok(!(await events()).some((e) => e.event_id === revised))
+  assert.deepEqual((await Promise.all([recover(), recover()])).sort(), [0, 1])
+  assert.equal(await recover(), 0)
+  const delta = await sam.sync(before.next_batch)
+  assert.deepEqual(
+    delta.rooms.join[room].timeline.events.map((e) => e.event_id),
+    [revised],
+  )
+  assert.deepEqual(
+    delta.account_data.events.map((e) => e.content.edit_id),
+    [revised],
+  )
+  assert.equal(
+    projectTimeline(room, await events()).find((r) => r.id === yes).metadata.review,
+    'needs_review',
+  )
+  assert.equal(await two.chat.deliverPending(), 1)
+  assert.equal(await two.chat.deliverPending(), 0)
+  t.diagnostic(
+    'After both hosts restarted with empty queues, two repair workers recovered one missing edit, one notice and one push.',
+  )
+  const rewindAgain = await checkpoint()
+  const lost = await send(alice, { body: 'Please do not retain this' })
+  await alice.call(path + 'redact/' + encodeURIComponent(lost) + '/withdraw', {})
+  assert.equal(await flush(), 2)
+  await rewindAgain()
+  const next = await send(alice, { body: 'New topic', [CONTEXT]: [] })
+  assert.equal(await flush(), 1)
+  const after = await events()
+  assert.equal(after.at(-1).event_id, next)
+  assert.deepEqual(after.find((e) => e.event_id === lost).content, {})
+  assert.ok(!JSON.stringify(after).includes('Please do not retain this'))
+  assert.equal(await recover(), 0)
+  t.diagnostic(
+    'A later transaction recovered a missing predecessor and its redaction, with no deleted text restored.',
+  )
+})

@@ -40,14 +40,22 @@ export function connection(origin: string, signer: Signer, peer: Peer) {
   )
     throw new Error('Invalid federation peer')
 
-  async function getResponse(uri: string, auth?: string, content?: object) {
+  async function getResponse(
+    uri: string,
+    auth?: string,
+    content?: object,
+    method = content ? 'PUT' : 'GET',
+  ) {
+    const maxBytes = /^\/_matrix\/federation\/(v1\/backfill|v2\/send_join)\//.test(uri)
+      ? 1024 * 1024
+      : 65536
     const result = await new Promise<Record<string, unknown>>((resolve, reject) => {
       const body = content && JSON.stringify(content)
       const req = request(
         endpoint,
         {
           path: uri,
-          method: body ? 'PUT' : 'GET',
+          method,
           ca,
           rejectUnauthorized: true,
           agent: false,
@@ -71,7 +79,7 @@ export function connection(origin: string, signer: Signer, peer: Peer) {
           }
           res.on('data', (chunk: Buffer) => {
             size += chunk.length
-            if (size > 65536) res.destroy(unavailable())
+            if (size > maxBytes) res.destroy(unavailable())
             else chunks.push(chunk)
           })
           res.on('end', () => {
@@ -100,11 +108,14 @@ export function connection(origin: string, signer: Signer, peer: Peer) {
     if (!verifyServerKeys(doc, destination, keyId, publicKey, Date.now())) throw unavailable()
   }
 
-  async function signed(uri: string, content?: object) {
+  async function signed(
+    uri: string,
+    content?: object,
+    method: 'GET' | 'PUT' | 'POST' = content ? 'PUT' : 'GET',
+  ) {
     await verifyPeer()
-    const method = content ? 'PUT' : 'GET'
     const header = authorization({ origin, destination, method, uri, content }, signer)
-    return getResponse(uri, header, content)
+    return getResponse(uri, header, content, method)
   }
   return { keyId, publicKey, verifyPeer, signed }
 }

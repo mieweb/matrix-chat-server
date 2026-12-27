@@ -127,7 +127,25 @@ A host can call `await chat.federation!.pending()` to sample the outstanding del
 
 The sender durably saves a signed room event and its delivery destinations with the local timeline. The worker copies the event into the same ordered transaction queue used for device messages. A stable ID per destination and event allows a retry after a crash. A receipt must cover the specific event and contain no error. The receiving host verifies the request, event signature, content hash, room, sender, membership, predecessors, depth and authorization references before applying the transaction. It saves the receipt, projected client events, graph links, sync positions and private notices together.
 
-The pilot accepts complete transactions of up to 50 room events from their originating server. Device messages use separate transactions. An unknown predecessor, unsupported event, mixed transaction or missing receipt stops delivery. Investigate the cause and retry the same transaction. Automatic missing-event repair, backfill, general state resolution and a room store that scales beyond one bounded document remain open. A redaction scrubs its own target. A separately signed replacement can remain readable as an individual raw event even after SuperChat hides the original and all its revisions.
+The pilot accepts complete transactions of up to 50 room events from their originating server. Device messages use separate transactions. If an event arrives before its predecessors, the server retrieves the missing history from the authenticated sender. It commits the entire verified batch and receipt together. An unresolved gap, unsupported event, mixed transaction or missing receipt stops delivery. Investigate and retry the same transaction. A redaction scrubs its own target. A separately signed replacement can remain readable as an individual raw event even after SuperChat hides the original and all its revisions.
+
+## Recover missing history
+
+After reconnecting or restoring a snapshot, check each joined peer even when all delivery queues are empty. A lost final edit may never have a successor to trigger automatic recovery. Keep scheduling in the host so the same code works with a persistent worker or a serverless job.
+
+```ts
+const recovered = await chat.federation!.rooms!.repair(roomId, partnerServerName)
+```
+
+The result counts newly committed events. Retrying returns zero when the history is complete. Local writes and competing repair workers use the same compare-and-swap boundary. A recovered edit goes through the ordinary sync and private review notice path. Existing confirmation events retain the exact revision IDs their authors saw.
+
+1. A signed [timestamp lookup](https://spec.matrix.org/v1.20/server-server-api/#get_matrixfederationv1timestamp_to_eventroomid) discovers the latest event. Native peers also return all current branch tips in the optional `org.mieweb.forward_extremities` field. With a peer that omits this field the lookup discovers one branch. A later transaction can still identify missing parents on another branch.
+2. Signed [backfill requests](https://spec.matrix.org/v1.20/server-server-api/#get_matrixfederationv1backfillroomid) walk predecessors. The host must already trust the destination and have a joined member on that server. Local-only rooms stay inaccessible. The host can further restrict reads with `federation.allowHistory(roomId, origin)`.
+3. The receiver verifies the original author of each event, including events relayed by another server. It applies only reachable events in parent-first order. Missing history, unauthorized events and invalid signatures fail the batch. No partially repaired timeline is published.
+
+Each page contains up to 100 events and 1 MiB. One repair accepts up to 64 pages, 2,048 missing events and 8 MiB of response payloads. The existing room document limit still applies. Only signed events retained since this upgrade are available for backfill. Earlier rows lack the original signatures and remain readable locally. An older gap without a signed copy requires a trusted backup. This is bounded recovery for the supported room version and event types.
+
+Run `sh test/with-document-dbs.sh --native` to restore an old snapshot of a disposable ChimeraDB collection, restart both hosts and race two repair workers. The test checks the missing edit, review status, private notice and push, then repeats recovery with a redacted predecessor.
 
 ## Send to a specific device
 
