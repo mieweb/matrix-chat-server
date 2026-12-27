@@ -113,6 +113,10 @@ After `npm ci`, run `sh test/with-document-dbs.sh --native` to [share a room bet
 
 Before upgrading, [pin the address of each private peer](docs/network-policy.md) and review [federation request limits, signing keys and offline restore](docs/federation-security.md).
 
+## Run a standalone SuperChat room
+
+[Build the private launcher](docs/launcher.md) and run `npm run chat -- --anon` for a loopback-only SQLite room with the SuperChat web component. Use `--temporary` for a disposable session. The launcher has a separate offline installer.
+
 ## Run the Fastify example
 
 With Node 24, run `npm ci`, `npm run check` and `npm run example`. Visit [the original health route](http://127.0.0.1:3000/health) and [the version endpoint](http://127.0.0.1:3000/_matrix/client/versions). The example binds to loopback and prints the verified Matrix user ID. It keeps the token private.

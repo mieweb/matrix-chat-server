@@ -28,6 +28,7 @@
   },
   "files": [
     "dist",
+    "!dist/browser",
     "docs"
   ],
   "scripts": {
@@ -36,7 +37,10 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "npm run build",
     "example": "npm run build && node examples/fastify/server.mjs",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "build:chat": "npm run build && node browser/build.mjs",
+    "pack:chat": "npm run build:chat && node browser/pack.mjs",
+    "chat": "node cli/matrix-chat.mjs"
   },
   "peerDependencies": {
     "fastify": "^5.12.10"

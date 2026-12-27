@@ -1,0 +1,317 @@
+body {
+  background: #f2f6f8;
+  color: #173247;
+}
+
+.join {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(ellipse at 12% 15%, #e0f2ef, transparent 52%),
+    radial-gradient(ellipse at 90% 96%, #dfedf8, transparent 54%);
+  padding: 20px;
+}
+
+.join form {
+  width: min(100%, 408px);
+  min-width: 0;
+  padding: clamp(24px, 6vw, 38px);
+  border-radius: 22px;
+  border: 1px solid #d8e6ed;
+  background: white;
+  box-shadow:
+    0 18px 70px #193e5910,
+    0 3px 6px #193e5906;
+}
+
+.brand,
+.scope,
+.members,
+.sign-out,
+.private-chat > header,
+.join button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand {
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: -0.6px;
+}
+
+.brand span {
+  display: grid;
+  place-items: center;
+  background: #155979;
+  color: white;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
+.join h1 {
+  margin-top: 32px;
+  font-weight: 670;
+  font-size: 27px;
+  line-height: 1.25;
+  letter-spacing: -0.8px;
+  overflow-wrap: anywhere;
+}
+
+.join p,
+.welcome p,
+.scope,
+.opening {
+  color: #526b7a;
+  line-height: 1.5;
+  font-size: 14px;
+}
+
+.join p,
+.welcome p {
+  margin-top: 8px;
+}
+
+.join label {
+  display: block;
+  margin-top: 24px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.join input,
+.private-chat select,
+.members {
+  background: white;
+  border-radius: 10px;
+  border: 1px solid #c8d7df;
+}
+
+.join input {
+  display: block;
+  width: 100%;
+  font-size: 16px;
+  font-weight: 400;
+  padding: 12px 14px;
+  margin-top: 6px;
+}
+
+.join button {
+  width: 100%;
+  justify-content: center;
+  font-size: 15px;
+  min-height: 48px;
+  border-radius: 10px;
+  margin-top: 16px;
+  cursor: pointer;
+}
+
+.join :focus-visible {
+  outline: 3px solid #8bc6d9;
+  outline-offset: 2px;
+}
+
+.join button:hover {
+  background: #0d4762;
+}
+.scope {
+  font-size: 13px;
+  gap: 6px;
+}
+.join .scope {
+  margin-top: 25px;
+  justify-content: center;
+}
+
+.join .warning,
+.private-chat .warning {
+  color: #824500;
+  text-align: center;
+  font-size: 13px;
+  padding: 6px;
+}
+
+.join [role='alert'],
+.roster [role='alert'] {
+  color: #9c3216;
+}
+.opening {
+  text-align: center;
+  margin-top: 30vh;
+}
+.opening a {
+  text-decoration: underline;
+}
+
+.private-chat {
+  max-width: 1080px;
+  padding-bottom: 20px;
+}
+
+.private-chat > header {
+  padding: 17px 0;
+  gap: 14px;
+}
+
+.private-chat .brand {
+  margin-inline-end: auto;
+}
+.private-chat .self,
+.private-chat select {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 24%;
+  font-weight: 600;
+}
+
+.private-chat select,
+.members {
+  padding: 7px 11px;
+  font-size: 14px;
+}
+
+.roster li {
+  padding: 13px 0;
+  border-bottom: 1px solid #dbe6ea;
+  overflow-wrap: anywhere;
+}
+
+.roster small {
+  display: block;
+  color: #526b7a;
+  font-size: 12px;
+}
+
+.dismiss,
+.private-chat .d-close {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 14px;
+  inset-inline-end: 14px;
+  width: 36px;
+  height: 36px;
+}
+
+.sign-out {
+  margin-top: 18px;
+  font-weight: 600;
+  color: #145e7c;
+}
+.private-chat .d-toolbar h1 {
+  max-width: 65%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.private-chat .d-workspace:not(.show-history) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.private-chat .d-mobile {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+.private-chat .d-mobile:disabled {
+  visibility: hidden;
+}
+.private-chat .d-chat {
+  position: relative;
+}
+.welcome {
+  position: absolute;
+  inset: 0 0 88px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  padding: 22px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+  text-align: center;
+}
+
+.welcome svg {
+  color: #47829a;
+}
+.welcome h2 {
+  margin-top: 12px;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.4px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .private-chat {
+    padding: 0;
+  }
+  .private-chat .d-frame {
+    border-radius: 0;
+    border-width: 1px 0 0;
+  }
+  .private-chat > header {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+  .private-chat .brand {
+    font-size: 16px;
+  }
+  .private-chat .brand span {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+  }
+  .private-chat .scope {
+    display: none;
+  }
+  .private-chat .d-toolbar:has(.d-primary) .d-connection {
+    display: none;
+  }
+  .private-chat .d-toolbar:has(.d-primary) h1 {
+    flex: 1;
+    min-width: 0;
+  }
+  .private-chat .d-toolbar .d-primary {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  .private-chat header:has(select) .self {
+    display: none;
+  }
+  .private-chat select {
+    max-width: 33%;
+  }
+}
+
+/* Keep a single compact review action beside the author's timestamp.
+   The status remains available to screen readers and to other readers. */
+@media (max-width: 540px) {
+  .private-chat .own :is(.needs_review, .context_unknown):has(+ .d-link) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .private-chat .own :is(.needs_review, .context_unknown) + .d-link {
+    background: #fff2d6;
+    color: #794608;
+    border-radius: 6px;
+    padding-inline: 6px;
+  }
+}
+
+@media (max-width: 760px) {
+  .private-chat .self {
+    max-width: min(37%, 12rem);
+  }
+}
