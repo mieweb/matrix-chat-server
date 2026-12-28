@@ -1,10 +1,46 @@
-# Embedded Matrix chat server
+# Matrix Chat Server
 
-Run a local Matrix client API on an application's existing HTTP listener. The host owns accounts and the call that exchanges an authenticated session for a device token. The package is an unpublished TypeScript pilot. Use synthetic accounts and conversations only.
+**[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · [Hono + SQLite](https://superchat-hono.os.mieweb.org/matrix/) · [Fastify + MIE ChimeraDB](https://superchat-fastify.os.mieweb.org/matrix/) · [Meteor + MongoDB](https://superchat-meteor.os.mieweb.org/matrix/)
 
-**[Native TypeScript federation](docs/native-federation.md)** is available as an opt-in Fastify and ChimeraDB pilot. Two installations can exchange [room messages, edits and reconfirmations](docs/native-federation.md#share-a-room-between-two-applications), verify signed keys, query public profiles and deliver messages to individual devices. Run `sh test/with-document-dbs.sh --native` after `npm ci`. The native server uses Node built-ins and the application's existing storage, without a separate homeserver process.
+Matrix Chat Server is a TypeScript library that lets people in different applications share a chat room. Each app keeps its own accounts, HTTP server and database. The servers exchange signed messages, edits and reconfirmations directly over [Matrix](https://spec.matrix.org/latest/server-server-api/). [SuperChat](#how-the-projects-fit-together) shows which version of a message each person answered.
 
-Client-created rooms remain local. Host-approved shared rooms use signed Matrix version 11 events. Choose a fixed roster or [invite new members over federation](docs/dynamic-membership.md). The [lab deployment](examples/public-lab/README.md) embeds this package in three directly federating applications. Synapse runs only in [isolated interoperability tests](test/interop/fixture/README.md). [Issue #17](https://github.com/mieweb/matrix-chat-server/issues/17) tracks remaining federation work. [Recover missing history](docs/native-federation.md#recover-missing-history) even when the original delivery queue is empty. [Try a network partition](examples/public-lab/README.md#simulate-a-network-partition) to see how the three live hosts reconcile edits and replies.
+**No sign-in required. Use fictional data only.** Each sandbox starts a fresh workspace, which can take a few minutes to load. Anyone with an invitation can see every scenario and play any role. The link expires after 24 hours, but the history remains.
+
+## What did Sam say yes to?
+
+Alex asks the team to grab coffee after standup. Sam replies “Absolutely, I’m in!” Then Alex edits the question to ask for help faking a medical emergency. Riley opens the thread and wonders what Sam agreed to.
+
+1. Open the sandbox as **Sam**. In **Coffee after standup**, check **Revision history** for the original question and both timestamps. On a phone, tap **Edited**. Sam’s reply says **Needs review**. Riley’s reply stays current because Riley saw the edited question.
+2. In **Tools**, choose **Alex** on **Fastify** and select **Copy invitation**. Open the invitation in a second tab to join the same room.
+3. As Alex, change the question to “Want to reschedule coffee for tomorrow morning?” In Sam’s tab, switch **Backend** to **Meteor** and select **Reconfirm** beside Sam’s reply. Watch **Reconfirmed** appear in Alex’s tab.
+
+Use **Tools → Compare all** to check that all three servers received the same events. The [lab guide](examples/public-lab/README.md) also shows how to [disconnect a server](examples/public-lab/README.md#simulate-a-network-partition), import and export a chat, or [compare the private bridge](https://superchat-lab.os.mieweb.org/matrix/?transport=bridge).
+
+## How the projects fit together
+
+The sandbox pairs **SuperChat**, the chat interface, with **Matrix Chat Server**, the library running inside Hono, Fastify and Meteor. The [SuperChat events](docs/superchat-events.md) extend Matrix so a reply can identify the exact wording its author saw. If the question changes again, even a reconfirmed reply needs another review.
+
+| Project                                                                                                                       | What it does                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| [SuperChat in mieweb/ui](https://github.com/mieweb/ui/tree/20bf36ed22abf67d224ba0e071805d79fe25aa0e/src/components/SuperChat) | Renders the conversation, revision history and review controls. Only the reply’s author can reconfirm it. |
+| [Matrix Chat Server](docs/compatibility.md)                                                                                   | Checks room membership, stores events and synchronizes room history across servers.                       |
+| [Pulse Camera](https://github.com/mieweb/pulse)                                                                               | Records and edits video. A viewer can start a video reply from a paused frame.                            |
+| [Pulse Desktop](https://github.com/mieweb/pulse-desktop)                                                                      | Captures a screen or a selected region for a Pulse.                                                       |
+| [PulseVault](https://github.com/mieweb/pulsevault)                                                                            | Lets an organization store and serve the video files on its own infrastructure.                           |
+
+### Where Pulse Chat fits
+
+The [Pulse Chat proposal](https://github.com/mieweb/pulse/blob/79bf983d3f05b68203240e9a85874e3bface90f9/docs/pulse-chat.md) applies the same idea to video. Imagine pausing a demo at 0:12, circling a detail and recording a reply. SuperChat would show the thread. Matrix would carry the post and a reference to that exact publication and frame. Pulse would fetch the video from PulseVault, subject to the Vault’s access rules.
+
+Forwarding a clip to another room would start a new conversation without sharing the original thread or editable project. [Pulse #473](https://github.com/mieweb/pulse/issues/473) tracks the player and editor work, which can run independently of Matrix. The sandboxes demonstrate the text workflow today.
+
+## Embed the server and enable federation
+
+`@mieweb/matrix-chat-server` is an unpublished TypeScript pilot. Your application authenticates users and exchanges a trusted session for a Matrix device token. Client-created rooms stay local. A host can approve a shared room with a fixed roster or [invite new members over federation](docs/dynamic-membership.md).
+
+The three sandbox hosts use [native TypeScript federation](docs/native-federation.md) and signed Matrix room version 11 events. Synapse runs only in [isolated interoperability tests](test/interop/fixture/README.md). See the [federation test results](https://github.com/mieweb/matrix-chat-server/issues/17) and [pilot release checklist](https://github.com/mieweb/matrix-chat-server/issues/28).
+
+After `npm ci`, run `sh test/with-document-dbs.sh --native` to [share a room between two Fastify applications](docs/native-federation.md#share-a-room-between-two-applications) using MIE ChimeraDB. The test covers signing keys, public profiles, per-device delivery and [missing history recovery](docs/native-federation.md#recover-missing-history).
 
 Before upgrading, [pin the address of each private peer](docs/network-policy.md) and review [federation request limits, signing keys and offline restore](docs/federation-security.md).
 
@@ -81,9 +117,3 @@ sh test/with-document-dbs.sh
 The default check runs local package, SDK and SQLite tests. The [recovery example](docs/operations.md#check-the-host-signing-identity-offline) checks a synthetic host signing identity offline before opening a restored server. The Docker command exercises persistence, concurrent writes, sync and recovery on all three stores. The optional [three-host shutdown drill](docs/compatibility.md#prove-that-local-rooms-survive-another-host-shutting-down) installs one package in all three apps and stops Meteor while the other two keep working. The [archive checks](docs/hono.md#replay-the-five-ui-samples-across-installations), [Meteor smoke test](examples/meteor/README.md) and [two-browser demo](examples/superchat/README.md) have additional prerequisites.
 
 For an installation in a separate app, run `npm pack` here and run `npm install /absolute/path/to/the-generated.tgz` in the host. Keep your existing web framework and database driver. The [compatibility table](docs/compatibility.md#tested-host-and-client-combinations) lists verified operations and limitations. Read the [backup, upgrade and rollback procedure](docs/operations.md) before switching a test installation to a new build.
-
-## Public reviewer demo
-
-[Open the Matrix lab](https://superchat-lab.os.mieweb.org/matrix/) without signing in. In **Chat tools**, invite a second browser to play a different role on Hono, Fastify or Meteor. Look for **Native Matrix · TypeScript** in Chat tools to identify this release. Each app owns its room history in Hono’s SQLite, Fastify’s MIE ChimeraDB or Meteor’s MongoDB. The previous preview displays **Matrix federation** and uses Synapse.
-
-Anyone with a link can play any role in that workspace. Matrix links expire after 24 hours. Expiry does **not** purge the underlying data. For comparison, [try the private bridge](https://superchat-lab.os.mieweb.org/matrix/?transport=bridge) with fresh samples. Existing bridge links reopen in that mode while their slots remain available. See [how to compare the backends](examples/public-lab/README.md).
