@@ -2,7 +2,17 @@
 
 **[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · [Hono + SQLite](https://superchat-hono.os.mieweb.org/matrix/) · [Fastify + MIE ChimeraDB](https://superchat-fastify.os.mieweb.org/matrix/) · [Meteor + MongoDB](https://superchat-meteor.os.mieweb.org/matrix/)
 
-Matrix Chat Server is a TypeScript library that lets people in different applications share a chat room. Each app keeps its own accounts, HTTP server and database. The servers exchange signed messages, edits and reconfirmations directly over [Matrix](https://spec.matrix.org/latest/server-server-api/). [SuperChat](#how-the-projects-fit-together) shows which version of a message each person answered.
+**SuperChat displays the conversation. Matrix Chat Server hosts it.** You can embed either one in your application or use them together.
+
+[**SuperChat**](https://github.com/mieweb/ui/tree/20bf36ed22abf67d224ba0e071805d79fe25aa0e/src/components/SuperChat) is a React component in `@mieweb/ui` for conversations between people and AI agents. An agent can show a tool call and explain the result with a Mermaid diagram. A teammate can reply with a video or a voice note. The same thread can include Markdown, code, mathematical equations, tables, images and interactive widgets.
+
+**Matrix Chat Server** is the TypeScript backend in this repository. Embed it to give your application the core functions of a Matrix homeserver. Your app keeps its own accounts, HTTP server and database. The library manages room membership, stores messages and edits as events, and keeps participants’ devices in sync.
+
+**Rooms stay local by default.** Enable [Matrix federation](https://spec.matrix.org/latest/server-server-api/) to let people on different servers talk in selected rooms. For example, a company and a design agency can share a project room while keeping their internal discussions private. Each server stores its own copy of the shared history.
+
+Use the built-in [Fastify plugin](#run-the-fastify-example) or pass web requests to `chat.handle(request)`, as the [Hono](docs/hono.md) and [Meteor](examples/meteor/README.md) examples do. Express needs an adapter to translate its requests and responses. A [serverless deployment](docs/hono.md#serverless-limits) needs a compatible Node.js runtime, durable storage and a way to schedule pending deliveries.
+
+The current server pilot supports text messages, edits and reconfirmations. The [Pulse Chat proposal](#where-pulse-chat-fits) would let people watch a conversation as a video feed and reply at a specific frame.
 
 **No sign-in required. Use fictional data only.** Each sandbox starts a fresh workspace, which can take a few minutes to load. Anyone with an invitation can see every scenario and play any role. The link expires after 24 hours, but the history remains.
 
@@ -18,7 +28,7 @@ Use **Tools → Compare all** to check that all three servers received the same 
 
 ## How the projects fit together
 
-The sandbox pairs **SuperChat**, the chat interface, with **Matrix Chat Server**, the library running inside Hono, Fastify and Meteor. The [SuperChat events](docs/superchat-events.md) extend Matrix so a reply can identify the exact wording its author saw. If the question changes again, even a reconfirmed reply needs another review.
+When Sam starts a reply in the sandbox, the app records which version of the question was on screen. Matrix Chat Server stores that reference with the reply and sends it to the other servers in the room. These [SuperChat extensions to Matrix](docs/superchat-events.md) let each app show the same review status, even when an edit arrives late. If Alex edits the question again, Sam’s reply needs another review.
 
 | Project                                                                                                                       | What it does                                                                                              |
 | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -30,9 +40,11 @@ The sandbox pairs **SuperChat**, the chat interface, with **Matrix Chat Server**
 
 ### Where Pulse Chat fits
 
-The [Pulse Chat proposal](https://github.com/mieweb/pulse/blob/79bf983d3f05b68203240e9a85874e3bface90f9/docs/pulse-chat.md) applies the same idea to video. Imagine pausing a demo at 0:12, circling a detail and recording a reply. SuperChat would show the thread. Matrix would carry the post and a reference to that exact publication and frame. Pulse would fetch the video from PulseVault, subject to the Vault’s access rules.
+Imagine watching a screen recording from Pulse Desktop in a video feed. At 0:12, you pause, circle a detail and record a spoken reply in Pulse Camera. In the [proposed Pulse Chat experience](https://github.com/mieweb/pulse/blob/79bf983d3f05b68203240e9a85874e3bface90f9/docs/pulse-chat.md), the next viewer could hear your comment while the picture holds, then watch the demo resume from that frame.
 
-Forwarding a clip to another room would start a new conversation without sharing the original thread or editable project. [Pulse #473](https://github.com/mieweb/pulse/issues/473) tracks the player and editor work, which can run independently of Matrix. The sandboxes demonstrate the text workflow today.
+SuperChat would show the thread. Matrix would carry the reply and a reference to that exact publication and frame. Pulse would fetch the video from PulseVault under the Vault’s access rules.
+
+Forwarding a clip to another room would start a new conversation without sharing the original thread or editable project. [Pulse #473](https://github.com/mieweb/pulse/issues/473) tracks the player and editor work, which can run independently of Matrix.
 
 ## Embed the server and enable federation
 
