@@ -27,16 +27,13 @@ Sam reads the new question and reconfirms with one click.
 00:00:26.000 --> 00:00:30.000
 All three servers now agree.
 
-00:00:30.000 --> 00:00:33.000
+00:00:30.000 --> 00:00:33.950
 Now, try it on two computers.
 
-00:00:33.000 --> 00:00:36.000
-Start with the same local package on each.
-
-00:00:36.000 --> 00:00:40.000
+00:00:33.950 --> 00:00:39.000
 Alice uses npx to invite someone to the design room.
 
-00:00:40.000 --> 00:00:42.000
+00:00:39.000 --> 00:00:42.000
 Bob runs join.
 
 00:00:42.000 --> 00:00:48.000
