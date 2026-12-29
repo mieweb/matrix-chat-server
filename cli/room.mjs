@@ -1,6 +1,7 @@
 import { invitations } from './terminal.mjs'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
-import { createMatrixServer, localUserId } from '../dist/index.js'
+import { createMatrixServer, localUserId, MatrixError } from '../dist/index.js'
 import { digest, secret, label, UserError } from './profile.mjs'
 
 const system = 'room-service'
@@ -16,9 +17,21 @@ export async function openRoom(profile, options) {
   const identity = {
     authenticate: (id) => ({ id }),
     isActive: (id) => id === system || !!account.get(id),
+    isDeviceActive: (id, hash) => id === system || device(hash)?.account === id,
   }
-  const makeServer = (federation) =>
-    createMatrixServer({ serverName, storage, identity, federation })
+  const writer = new AsyncLocalStorage()
+  function makeServer(federation, policy = identity) {
+    const server = createMatrixServer({ serverName, storage, identity: policy, federation })
+    const { handle } = server
+    server.handle = (request) => {
+      const write =
+        request.method === 'PUT' ||
+        (request.method === 'POST' && new URL(request.url).pathname.endsWith('/filter'))
+      const token = write && bearer(request)
+      return token ? writer.run(digest(token), () => handle(request)) : handle(request)
+    }
+    return server
+  }
   const local = makeServer(false)
   const active = () => options.pairing?.server ?? local
   db.exec(`CREATE TABLE IF NOT EXISTS shared_rooms (
@@ -80,14 +93,10 @@ export async function openRoom(profile, options) {
 
   // Guests may only see the invited room even if the same external identity
   // has a local account with additional memberships.
-  const guestServer = createMatrixServer({
-    serverName,
-    storage,
-    identity: {
-      ...identity,
-      authorize: (_id, { path }) =>
-        path[0] === 'sync' || (path[0] === 'rooms' && path[1] === room.id),
-    },
+  const guestServer = makeServer(false, {
+    ...identity,
+    authorize: (_id, { path }) =>
+      path[0] === 'sync' || (path[0] === 'rooms' && path[1] === room.id),
   })
   async function people(token, roomId, guest = false) {
     if (guest && roomId !== room.id) throw denied()
@@ -118,19 +127,34 @@ export async function openRoom(profile, options) {
   }
   // Keep the renewable device credential separate from short-lived Matrix
   // tokens. A logout revokes every exchange made with this device credential.
+  const deviceQuery = db.prepare(`
+    SELECT s.account, g.room FROM devices d JOIN sessions s USING(credential)
+    LEFT JOIN guest_access g USING(credential)
+    JOIN matrix_state m ON m.id=? || d.token
+    WHERE d.token=? AND d.expires>? AND s.expires>?
+      AND json_extract(m.data, '$.id')=s.account AND json_extract(m.data, '$.expires')>?`)
+  function device(hash) {
+    const now = Date.now()
+    return deviceQuery.get(serverName + '/session/', hash, now, now, now)
+  }
+  // Matrix logout revokes one token without deleting its launcher device.
+  // Check both at publication. A pending head is already committed,
+  // so its recovery must succeed even if the original writer has logged out.
+  db.function('mxchat_check_writer', () => {
+    const hash = writer.getStore()
+    if (hash && !device(hash))
+      throw new MatrixError(401, 'M_UNKNOWN_TOKEN', 'Invalid or expired access token')
+  })
+  db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS mxchat_check_writer
+    BEFORE UPDATE ON matrix_state
+    WHEN OLD.id GLOB '*/rooms' AND json_type(OLD.data, '$.pending') IS NULL
+    BEGIN SELECT mxchat_check_writer(); END;
+    CREATE TEMP TRIGGER IF NOT EXISTS mxchat_check_filter_writer
+    BEFORE INSERT ON matrix_state WHEN NEW.id GLOB '*/filter/*'
+    BEGIN SELECT mxchat_check_writer(); END`)
   function access(request, guest = false) {
     const token = bearer(request)
-    const now = Date.now()
-    if (
-      !token ||
-      !db
-        .prepare(
-          `SELECT 1 FROM devices d JOIN sessions s USING(credential) LEFT JOIN guest_access g USING(credential)
-        WHERE d.token=? AND d.expires>? AND s.expires>? AND g.room IS ?`,
-        )
-        .get(digest(token), now, now, guest ? room.id : null)
-    )
-      throw denied()
+    if (!token || device(digest(token))?.room !== (guest ? room.id : null)) throw denied()
     return token
   }
   function copySession(credential) {
@@ -143,44 +167,65 @@ export async function openRoom(profile, options) {
     lookup(credential, guest)
     db.prepare('DELETE FROM sessions WHERE credential=?').run(digest(credential))
   }
-  async function session(body, credential, guest = false) {
-    if ((!guest && body.invite) || body.login || options.mode !== 'anon') throw denied()
+  async function session(body, credential, guest = false, principal) {
+    if ((!guest && body.invite) || (body.login && (!principal || credential))) throw denied()
+    if (options.mode === 'oidc' && !credential && !principal) throw denied()
+    const setup = () => establishSession(body, credential, guest, principal)
+    if (guest && (!credential || body.invite))
+      return invites.redeem(principal ? principal.invite : body.invite, setup)
+    return setup()
+  }
+  async function establishSession(body, credential, guest, principal) {
     let id
     if (credential) {
       id = lookup(credential, guest).account
-      if (guest && body.invite) invites.consume(body.invite)
     } else {
-      const name = label(body.name, 'display name')
-      if (guest) invites.consume(body.invite)
-      id = 'u' + randomBytes(16).toString('hex')
-      db.prepare('INSERT INTO participants VALUES (?, ?)').run(id, name)
+      const name = label(principal?.name ?? body.name, 'display name')
+      id = principal?.id ?? 'u' + randomBytes(16).toString('hex')
+      db.prepare(
+        'INSERT INTO participants VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name',
+      ).run(id, name)
       credential = secret()
       db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(
         digest(credential),
         id,
-        Date.now() + 30 * 86400000,
+        principal?.expiresAt ?? Date.now() + 30 * 86400000,
       )
       if (guest)
         db.prepare('INSERT INTO guest_access VALUES (?,?)').run(digest(credential), room.id)
     }
+    // Bind the Matrix token before its first authenticated room operation.
+    // Time spent setting up the room counts against both session deadlines.
+    const started = Date.now()
     const auth = await active().exchange(id)
-    const path = 'rooms/' + encodeURIComponent(room.id)
-    const members = await people(await getAdmin(), room.id)
-    if (!members.some((p) => p.id === auth.user_id)) {
-      await ownerRequest(path + '/invite', { user_id: auth.user_id })
-      await matrix(auth.access_token, 'POST', path + '/join', {})
-    }
-    db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run(
-      digest(auth.access_token),
-      digest(credential),
-      Date.now() + auth.expires_in_ms,
-    )
-    return {
-      ...auth,
-      credential,
-      room,
-      rooms: guest ? [room] : await visibleRooms(auth.access_token, auth.user_id),
-      people: await people(auth.access_token, room.id),
+    const expires = Math.min(started + auth.expires_in_ms, lookup(credential, guest).expires)
+    const hash = digest(auth.access_token)
+    db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run(hash, digest(credential), expires)
+    try {
+      const path = 'rooms/' + encodeURIComponent(room.id)
+      const joined = async () =>
+        (await people(await getAdmin(), room.id)).some((p) => p.id === auth.user_id)
+      if (!(await joined())) {
+        // Even the service account's invitation is on behalf of this device.
+        await writer.run(hash, async () => {
+          try {
+            await ownerRequest(path + '/invite', { user_id: auth.user_id })
+          } catch (error) {
+            // Another sign-in for this account may have joined since the first read.
+            if (error.status !== 403 || !(await joined())) throw error
+          }
+          await matrix(auth.access_token, 'POST', path + '/join', {})
+        })
+      }
+      const rooms = guest ? [room] : await visibleRooms(auth.access_token, auth.user_id)
+      const participants = await people(auth.access_token, room.id)
+      lookup(credential, guest)
+      const remaining = expires - Date.now()
+      if (remaining <= 0) throw denied()
+      return { ...auth, expires_in_ms: remaining, credential, room, rooms, people: participants }
+    } catch (error) {
+      db.prepare('DELETE FROM devices WHERE token=?').run(hash)
+      throw error
     }
   }
   return {

@@ -15,7 +15,7 @@ const policy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 export function routes(profile, host, options, guest = false) {
-  return async (request, url) => {
+  return async (request, url, headers = new Headers()) => {
     const { pathname, searchParams } = url
     const { method } = request
     if (
@@ -47,19 +47,51 @@ export function routes(profile, host, options, guest = false) {
         lan: !!options.guestOrigin,
         guestOnly: guest,
       })
-    if (method === 'POST' && pathname === '/api/session')
-      return Response.json(await host.session(await payload(request), bearer(request), guest))
+    if (options.oidc && method === 'POST' && pathname === '/api/oidc/start') {
+      const { invite } = await payload(request)
+      if (guest) host.invites.check(invite)
+      const start = await options.oidc.start(url.origin, guest ? invite : undefined)
+      return Response.json({ url: start.url }, { headers: { 'set-cookie': start.cookie } })
+    }
+    if (options.oidc && method === 'GET' && pathname === '/api/oidc/callback') {
+      try {
+        const { login, cookie } = await options.oidc.callback(
+          url,
+          request.headers.get('cookie'),
+          headers,
+        )
+        headers.set('location', '/#login=' + login)
+        headers.append('set-cookie', cookie)
+      } catch {
+        // Never reflect provider errors, authorization codes or guest invitations.
+        headers.set('location', '/#sign-in-failed')
+      }
+      return new Response(null, { status: 303, headers })
+    }
+    if (method === 'POST' && pathname === '/api/session') {
+      const body = await payload(request)
+      const principal =
+        body.login &&
+        options.oidc?.consume(body.login, url.origin, request.headers.get('cookie'), headers)
+      return Response.json(await host.session(body, bearer(request), guest, principal), { headers })
+    }
     if (method === 'POST' && pathname === '/api/logout') {
       host.logout(bearer(request), guest)
       return Response.json({})
     }
-    if (method === 'GET' && pathname === '/api/people')
-      return Response.json({
-        people: await host.people(host.access(request, guest), searchParams.get('roomId'), guest),
-      })
+    if (method === 'GET' && pathname === '/api/people') {
+      const people = await host.people(
+        host.access(request, guest),
+        searchParams.get('roomId'),
+        guest,
+      )
+      host.access(request, guest)
+      return Response.json({ people })
+    }
     if (pathname.startsWith('/_matrix/client/')) {
-      if (pathname !== '/_matrix/client/versions' && pathname !== '/_matrix/client/v3/login')
-        host.access(request, guest)
+      const authenticated =
+        pathname !== '/_matrix/client/versions' && pathname !== '/_matrix/client/v3/login'
+      if (authenticated) host.access(request, guest)
       // Only the private host can create, invite or change memberships.
       if (
         method === 'POST' &&
@@ -67,7 +99,10 @@ export function routes(profile, host, options, guest = false) {
         !/^\/_matrix\/client\/v3\/user\/[^/]+\/filter$/.test(pathname)
       )
         throw new UserError('Room administration is private.', 403)
-      return (guest ? host.guestServer : host.server).handle(request)
+      const result = await (guest ? host.guestServer : host.server).handle(request)
+      // A session can expire or be revoked while a long poll waits.
+      if (authenticated && method === 'GET') host.access(request, guest)
+      return result
     }
     throw new UserError('Unknown endpoint.', 404)
   }
@@ -76,6 +111,7 @@ export function routes(profile, host, options, guest = false) {
 export async function listen(port, route, address = '127.0.0.1', tls) {
   let origin
   const handler = async (req, res) => {
+    const headers = new Headers()
     const controller = new AbortController()
     res.once('close', () => controller.abort())
     try {
@@ -93,7 +129,9 @@ export async function listen(port, route, address = '127.0.0.1', tls) {
       if (
         (source && source !== origin) ||
         (req.method !== 'GET' && url.pathname.startsWith('/api/') && source !== origin) ||
-        (req.headers['sec-fetch-site'] === 'cross-site' && url.pathname !== '/')
+        (req.headers['sec-fetch-site'] === 'cross-site' &&
+          url.pathname !== '/' &&
+          !(req.method === 'GET' && url.pathname === '/api/oidc/callback'))
       )
         throw new UserError('Invalid origin.', 403)
       if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method))
@@ -104,9 +142,10 @@ export async function listen(port, route, address = '127.0.0.1', tls) {
         ...(req.method !== 'GET' && { body: req, duplex: 'half' }),
         signal: controller.signal,
       })
-      const response = await route(request, url)
+      const response = await route(request, url, headers)
+      // Preserve separate Set-Cookie fields for retiring the flow and issuing the handoff.
+      res.setHeaders(response.headers)
       res.writeHead(response.status, {
-        ...Object.fromEntries(response.headers),
         'cache-control': 'no-store',
         'content-security-policy': policy,
         'x-content-type-options': 'nosniff',
@@ -116,6 +155,8 @@ export async function listen(port, route, address = '127.0.0.1', tls) {
       res.end(Buffer.from(await response.arrayBuffer()))
     } catch (error) {
       if (res.headersSent || res.destroyed) return res.destroy()
+      // A one-time login can be consumed before opening the room fails.
+      res.setHeaders(headers)
       const known = error instanceof UserError || error instanceof MatrixError
       const status = known ? error.status : 500
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })

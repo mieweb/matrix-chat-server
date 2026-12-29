@@ -7,6 +7,9 @@ export interface Identity<Session> {
   /** Called only by the host's authenticated session exchange. */
   authenticate(session: Session): Result<{ id: string } | null>
   isActive(id: string): Result<boolean>
+  /** Check the host session on bearer resolution, pre-commit and federated device lookup.
+   * The token digest is lowercase SHA-256 hex. Raw credentials stay private. */
+  isDeviceActive?(id: string, tokenDigest: string): Result<boolean>
   /** Optional bridge to a short-lived, single-use host login ticket. */
   consumeLoginToken?(ticket: string): Result<Session | null>
   /** Additional host policy, evaluated alongside membership and room permissions. */
@@ -34,8 +37,9 @@ export function sessions<S>(
   storage: Storage,
   indexDevices = false,
 ) {
-  const key = (token: string) =>
-    serverName + '/session/' + createHash('sha256').update(token).digest('hex')
+  const digest = (token: string) => createHash('sha256').update(token).digest('hex')
+  const sessionPrefix = serverName + '/session/'
+  const key = (hash: string) => sessionPrefix + hash
   const address = (deviceId: string) => serverName + '/federation/device/' + deviceId
   const accountKey = (id: string) => serverName + '/account/' + localUserId(id, serverName)
   async function generation(id: string) {
@@ -74,34 +78,39 @@ export function sessions<S>(
       device: device_id,
       expires: Date.now() + expires_in_ms,
     }
-    if (!(await storage.compareAndSwap(key(access_token), 0, JSON.stringify(data)))) throw invalid()
+    const sessionKey = key(digest(access_token))
+    if (!(await storage.compareAndSwap(sessionKey, 0, JSON.stringify(data)))) throw invalid()
     // Index only a digest, never a bearer credential. A revoked, disabled or
     // expired device cannot become a target through this secondary lookup.
-    if (indexDevices && !(await storage.compareAndSwap(address(device_id), 0, key(access_token))))
+    if (indexDevices && !(await storage.compareAndSwap(address(device_id), 0, sessionKey)))
       throw invalid()
     // A revocation during host validation must invalidate this exchange too.
     if (issuedGeneration !== (await generation(account.id))) throw invalid()
     return { user_id, access_token, device_id, expires_in_ms }
   }
 
-  async function current(data: string) {
+  async function current(data: string, hash: string) {
     const device: Device | null = JSON.parse(data)
     if (
       !device ||
       device.expires <= Date.now() ||
       device.generation !== (await generation(device.id)) ||
-      !(await identity.isActive(device.id))
+      !(await identity.isActive(device.id)) ||
+      (identity.isDeviceActive && !(await identity.isDeviceActive(device.id, hash)))
     )
       return
-    return device
+    // An asynchronous host check can outlive the token it validated.
+    if (device.expires > Date.now()) return device
   }
   async function activeUntil(user: string, deviceId: string) {
     if (!indexDevices || !/^[a-f0-9]{32}$/.test(deviceId)) return
     const entry = await storage.read(address(deviceId))
-    if (!entry) return
+    if (!entry?.data.startsWith(sessionPrefix)) return
+    const hash = entry.data.slice(sessionPrefix.length)
+    if (!/^[a-f0-9]{64}$/.test(hash)) return
     const row = await storage.read(entry.data)
     if (!row) return
-    const device = await current(row.data)
+    const device = await current(row.data, hash)
     if (device?.device === deviceId && localUserId(device.id, serverName) === user)
       return device.expires
   }
@@ -110,11 +119,12 @@ export function sessions<S>(
     if (!value) throw new MatrixError(401, 'M_MISSING_TOKEN', 'A bearer token is required')
     const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(value)?.[1]
     if (!token) throw invalid()
-    const row = await storage.read(key(token))
+    const hash = digest(token)
+    const row = await storage.read(key(hash))
     if (!row) throw invalid()
-    const device = await current(row.data)
+    const device = await current(row.data, hash)
     if (!device) throw invalid()
-    if (logout && !(await storage.compareAndSwap(key(token), row.version, 'null'))) throw invalid()
+    if (logout && !(await storage.compareAndSwap(key(hash), row.version, 'null'))) throw invalid()
     return { user_id: localUserId(device.id, serverName), device_id: device.device }
   }
   async function login(body: Record<string, unknown>) {

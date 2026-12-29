@@ -1,4 +1,6 @@
 import test from 'node:test'
+import { createHash } from 'node:crypto'
+import { sessions } from '../dist/identity.js'
 import assert from 'node:assert/strict'
 import { createMatrixServer, createMemoryStorage } from '../dist/index.js'
 
@@ -127,4 +129,29 @@ test('a stale activity check cannot mint a device across a revocation', async ()
   resume.resolve(true)
   await assert.rejects(exchange, /Invalid or expired/)
   assert.equal((await call(chat, (await chat.exchange('sam')).access_token)).status, 200)
+})
+
+test('indexed federation lookups honor host revocation of one device', async () => {
+  const { serverName, identity, storage } = options()
+  let revoked
+  identity.isDeviceActive = (id, hash) => id === 'sam' && hash !== revoked
+  const auth = sessions(serverName, identity, storage, true)
+  const a = await auth.exchange('sam')
+  const b = await auth.exchange('sam')
+  assert.ok((await auth.activeUntil(a.user_id, a.device_id)) > Date.now())
+  revoked = createHash('sha256').update(a.access_token).digest('hex')
+  assert.equal(await auth.activeUntil(a.user_id, a.device_id), undefined)
+  assert.ok((await auth.activeUntil(b.user_id, b.device_id)) > Date.now())
+})
+
+test('a Matrix token can expire during an asynchronous device check', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 123456789 })
+  const { serverName, identity, storage } = options()
+  const auth = sessions(serverName, identity, storage, true)
+  const session = await auth.exchange('sam')
+  identity.isDeviceActive = async () => {
+    t.mock.timers.tick(session.expires_in_ms)
+    return true
+  }
+  assert.equal(await auth.activeUntil(session.user_id, session.device_id), undefined)
 })

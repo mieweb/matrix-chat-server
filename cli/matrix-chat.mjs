@@ -8,7 +8,7 @@ import { openProfile, label, UserError } from './profile.mjs'
 import { openRoom } from './room.mjs'
 import { listen, routes } from './http.mjs'
 
-const help = `matrix-chat --anon [--room general] [--port 8787] [--data-dir PATH | --temporary] [--no-open]
+const help = `matrix-chat (--anon | --oidc ISSUER --client-id ID) [--room general] [--port 8787] [--data-dir PATH | --temporary] [--no-open]
 
 Starts a private SQLite room at 127.0.0.1. Press Ctrl+C to stop.
 Use --port 0 for an available port. Temporary profiles are erased on exit.
@@ -51,7 +51,8 @@ function parse() {
   if (!args.anon) {
     if (!args.oidc || !args['client-id'])
       throw new UserError('Specify --anon or --oidc ISSUER --client-id ID.')
-    throw new UserError('OIDC is unavailable in this build. No server was started.')
+    if (!args['client-id'].trim() || !args.oidc.startsWith('https://'))
+      throw new UserError('OIDC requires an HTTPS issuer and a client ID.')
   }
   if (args.temporary && args['data-dir'] !== undefined)
     throw new UserError('Use --temporary without --data-dir.')
@@ -59,7 +60,9 @@ function parse() {
   if (!/^\d{1,5}$/.test(port) || +port > 65535) throw new UserError('Invalid port.')
   return {
     network: networkOptions(args),
-    mode: 'anon',
+    mode: args.anon ? 'anon' : 'oidc',
+    issuer: args.oidc,
+    clientId: args['client-id'],
     room: label(args.room ?? 'general', 'room name'),
     port: +port,
     dataDir: args['data-dir'],
@@ -86,6 +89,19 @@ async function main() {
   if (action && !action.startsWith('-')) return runCommand(action, args)
   const options = parse()
   if (!options) return console.log(help)
+  // Resolve and validate the configured issuer before creating a profile
+  // or opening any listener. A failed discovery never changes login policy.
+  let bindOrigins
+  if (options.mode === 'oidc') {
+    const { discoverOidc } = await import('./oidc.mjs')
+    try {
+      bindOrigins = await discoverOidc(options)
+    } catch {
+      throw new UserError(
+        'Unable to verify the OIDC issuer. Check HTTPS discovery and the client ID.',
+      )
+    }
+  }
   const profile = openProfile(options)
   let local, remote
   try {
@@ -112,6 +128,11 @@ async function main() {
       )
     }
     local = await listen(options.port, routes(profile, host, options))
+    if (bindOrigins)
+      options.oidc = bindOrigins([
+        local.origin,
+        ...(options.guestOrigin ? [options.guestOrigin] : []),
+      ])
     const url = local.origin + '/'
     profile.started(url)
     console.log('Room URL  ' + url)

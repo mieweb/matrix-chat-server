@@ -13,8 +13,12 @@ export function folder(t) {
   t.after(() => rmSync(path, { recursive: true, force: true }))
   return path
 }
-export async function start(t, ...flags) {
+export function start(t, ...flags) {
+  return startWithEnv(t, {}, ...flags)
+}
+export async function startWithEnv(t, env, ...flags) {
   const child = spawn(process.execPath, [binary, '--no-open', ...flags], {
+    env: { ...process.env, ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let output = ''
@@ -58,7 +62,9 @@ export async function start(t, ...flags) {
   return {
     path,
     origin,
-    output,
+    get output() {
+      return output
+    },
     stop,
     request,
     session: (body, token) => request('/api/session', body, token),

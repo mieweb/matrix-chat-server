@@ -117,21 +117,24 @@ export function createClient(roomId, session, signal, { space, refreshMembers } 
     const body = JSON.stringify(content)
     if (body && new TextEncoder().encode(body).length > 65536)
       throw Object.assign(new Error('Message exceeds 64 KiB'), { status: 413 })
-    const response = await fetch('/_matrix/client/v3/' + path, {
-      method,
-      signal,
-      credentials: 'omit',
-      headers: {
-        authorization:
-          'Bearer ' + (session.getToken ? await session.getToken() : session.access_token),
-        'content-type': 'application/json',
-        ...(space && { 'X-Lab-Id': space }),
-      },
-      body,
-    })
-    if (!response.ok)
-      throw Object.assign(new Error('Matrix request failed'), { status: response.status })
-    return response.json()
+    async function perform(token) {
+      const response = await fetch('/_matrix/client/v3/' + path, {
+        method,
+        signal,
+        credentials: 'omit',
+        headers: {
+          authorization: 'Bearer ' + token,
+          'content-type': 'application/json',
+          ...(space && { 'X-Lab-Id': space }),
+        },
+        body,
+      })
+      if (!response.ok)
+        throw Object.assign(new Error('Matrix request failed'), { status: response.status })
+      return response.json()
+    }
+    if (session.authorized) return session.authorized(perform)
+    return perform(session.getToken ? await session.getToken() : session.access_token)
   }
   const send = (type, content) =>
     api('PUT', room + '/send/' + type + '/' + crypto.randomUUID(), content)

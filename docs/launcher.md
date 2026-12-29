@@ -52,3 +52,7 @@ Start with `matrix-chat --anon --lan`. If more than one private IPv4 interface i
 ## Pair with another installation
 
 To keep two independent copies of a new conversation, [follow the pairing exercise](launcher-pairing.md). Both operators verify the endpoint, signing identity and shared fingerprint. Choose `--peer-only` to leave the browser on this computer. “Local server connected” describes the browser connection. Check delivery to the other computer with `matrix-chat status`. Private history stays in the original room.
+
+## Use your own identity provider
+
+Start with `--oidc ISSUER --client-id ID` in place of `--anon` and follow the [OpenID Connect setup](launcher-oidc.md). Discovery runs before the launcher opens listeners. Use a separate profile for each sign-in configuration. To authorize a terminal, run `matrix-chat join` and approve its code in your signed-in browser. Anonymous registration by name stays disabled.
