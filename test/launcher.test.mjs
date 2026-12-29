@@ -178,7 +178,9 @@ for (const cause of ['logout', 'expiry']) {
     const { chunk } = await host.matrix(other.access_token, 'GET', room + '/messages?dir=f')
     assert.ok(!chunk.some((event) => event.type === 'm.room.message'))
   })
+}
 
+for (const cause of ['logout', 'expiry', 'Matrix logout']) {
   test('journal publication rechecks device ' + cause + ' inside SQLite', async (t) => {
     const { host, profile, session, request, options } = await localRoom(t)
     const other = await host.session({}, host.copySession(session.credential))
@@ -195,7 +197,13 @@ for (const cause of ['logout', 'expiry']) {
       if (!ended && args[1] === head && JSON.parse(args[0]).pending) {
         ended = true
         if (cause === 'logout') host.logout(session.credential)
-        else
+        else if (cause === 'Matrix logout') {
+          // Matrix logout writes JSON null to just this bearer, leaving its
+          // renewable launcher credential and device row intact.
+          db.prepare("UPDATE matrix_state SET version=version+1, data='null' WHERE id=?").run(
+            serverName + '/session/' + digest(session.access_token),
+          )
+        } else
           db.prepare('UPDATE sessions SET expires=0 WHERE credential=?').run(
             digest(session.credential),
           )
@@ -214,6 +222,55 @@ for (const cause of ['logout', 'expiry']) {
     assert.equal(version.get(head).version, before)
     const { chunk } = await host.matrix(other.access_token, 'GET', room + '/messages?dir=f')
     assert.ok(!chunk.some((event) => event.type === 'm.room.message'))
+  })
+}
+
+test('filter creation checks the device at the SQLite insert', async (t) => {
+  const { profile, host, session, request, options } = await localRoom(t)
+  const { db, storage, serverName } = profile
+  const save = storage.compareAndSwap.bind(storage)
+  let key
+  t.mock.method(storage, 'compareAndSwap', async (...args) => {
+    if (args[0].startsWith(serverName + '/filter/')) {
+      key = args[0]
+      db.prepare('UPDATE sessions SET expires=0 WHERE credential=?').run(digest(session.credential))
+    }
+    return save(...args)
+  })
+  const filter = request('user/' + encodeURIComponent(session.user_id) + '/filter', {
+    method: 'POST',
+    body: '{}',
+  })
+  const result = await routes(profile, host, options)(filter, new URL(filter.url))
+  assert.ok(key)
+  assert.equal(result.status, 401)
+  assert.equal(await storage.read(key), undefined)
+})
+
+for (const stage of ['invite', 'join']) {
+  test('room setup blocks an expired device at the ' + stage + ' commit', async (t) => {
+    const { host, profile, session } = await localRoom(t)
+    const { db, serverName, storage } = profile
+    let now = Date.now()
+    const principal = { id: 'expiring', name: 'B', expiresAt: now + 1000 }
+    t.mock.method(Date, 'now', () => now)
+    const statement = Object.getPrototypeOf(db.prepare('SELECT 1'))
+    const run = statement.run
+    t.mock.method(statement, 'run', function (...args) {
+      if (
+        args[1] === serverName + '/rooms' &&
+        JSON.parse(args[0]).pending?.some(({ value }) => value.event?.content?.membership === stage)
+      )
+        now = principal.expiresAt
+      return run.apply(this, args)
+    })
+    await assert.rejects(host.session({}, undefined, false, principal), { status: 401 })
+    assert.equal(now, principal.expiresAt)
+    const room = await storage.readRoom(session.room.id)
+    const changes = room.events
+      .filter((e) => e.state_key === '@expiring:' + serverName)
+      .map((e) => e.content.membership)
+    assert.deepEqual(changes, stage === 'invite' ? [] : ['invite'])
   })
 }
 

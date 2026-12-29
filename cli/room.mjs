@@ -24,7 +24,10 @@ export async function openRoom(profile, options) {
     const server = createMatrixServer({ serverName, storage, identity: policy, federation })
     const { handle } = server
     server.handle = (request) => {
-      const token = request.method === 'PUT' && bearer(request)
+      const write =
+        request.method === 'PUT' ||
+        (request.method === 'POST' && new URL(request.url).pathname.endsWith('/filter'))
+      const token = write && bearer(request)
       return token ? writer.run(digest(token), () => handle(request)) : handle(request)
     }
     return server
@@ -127,13 +130,15 @@ export async function openRoom(profile, options) {
   const deviceQuery = db.prepare(`
     SELECT s.account, g.room FROM devices d JOIN sessions s USING(credential)
     LEFT JOIN guest_access g USING(credential)
-    WHERE d.token=? AND d.expires>? AND s.expires>?`)
+    JOIN matrix_state m ON m.id=? || d.token
+    WHERE d.token=? AND d.expires>? AND s.expires>?
+      AND json_extract(m.data, '$.id')=s.account AND json_extract(m.data, '$.expires')>?`)
   function device(hash) {
     const now = Date.now()
-    return deviceQuery.get(hash, now, now)
+    return deviceQuery.get(serverName + '/session/', hash, now, now, now)
   }
-  // A client PUT can lose its device while the event journal is prepared.
-  // Check inside the head update itself. A pending head is already committed,
+  // Matrix logout revokes one token without deleting its launcher device.
+  // Check both at publication. A pending head is already committed,
   // so its recovery must succeed even if the original writer has logged out.
   db.function('mxchat_check_writer', () => {
     const hash = writer.getStore()
@@ -143,6 +148,9 @@ export async function openRoom(profile, options) {
   db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS mxchat_check_writer
     BEFORE UPDATE ON matrix_state
     WHEN OLD.id GLOB '*/rooms' AND json_type(OLD.data, '$.pending') IS NULL
+    BEGIN SELECT mxchat_check_writer(); END;
+    CREATE TEMP TRIGGER IF NOT EXISTS mxchat_check_filter_writer
+    BEFORE INSERT ON matrix_state WHEN NEW.id GLOB '*/filter/*'
     BEGIN SELECT mxchat_check_writer(); END`)
   function access(request, guest = false) {
     const token = bearer(request)
@@ -198,13 +206,16 @@ export async function openRoom(profile, options) {
       const joined = async () =>
         (await people(await getAdmin(), room.id)).some((p) => p.id === auth.user_id)
       if (!(await joined())) {
-        try {
-          await ownerRequest(path + '/invite', { user_id: auth.user_id })
-        } catch (error) {
-          // Another sign-in for this account may have joined since the first read.
-          if (error.status !== 403 || !(await joined())) throw error
-        }
-        await matrix(auth.access_token, 'POST', path + '/join', {})
+        // Even the service account's invitation is on behalf of this device.
+        await writer.run(hash, async () => {
+          try {
+            await ownerRequest(path + '/invite', { user_id: auth.user_id })
+          } catch (error) {
+            // Another sign-in for this account may have joined since the first read.
+            if (error.status !== 403 || !(await joined())) throw error
+          }
+          await matrix(auth.access_token, 'POST', path + '/join', {})
+        })
       }
       const rooms = guest ? [room] : await visibleRooms(auth.access_token, auth.user_id)
       const participants = await people(auth.access_token, room.id)
