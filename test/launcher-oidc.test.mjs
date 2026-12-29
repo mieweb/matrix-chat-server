@@ -223,3 +223,48 @@ test(
       assert.ok(!app.output.includes(secret))
   },
 )
+
+test('a short-lived OIDC session expires for both Matrix and renewal without logout', async (t) => {
+  const dir = folder(t)
+  const { ca, issuer, mock } = await serveIssuer(t, dir)
+  const app = await startWithEnv(
+    t,
+    { NODE_EXTRA_CA_CERTS: ca },
+    '--oidc',
+    issuer,
+    '--client-id',
+    clientId,
+    '--port',
+    '0',
+    '--data-dir',
+    join(dir, 'profile'),
+  )
+  const post = (path, body = {}, cookie) =>
+    fetch(app.origin + '/api/' + path, {
+      method: 'POST',
+      headers: {
+        origin: app.origin,
+        'content-type': 'application/json',
+        ...(cookie && { cookie }),
+      },
+      body: JSON.stringify(body),
+    })
+  const start = await post('oidc/start')
+  const url = mock.authorize((await start.json()).url)
+  mock.claims.exp = Math.floor(Date.now() / 1000) + 3
+  const callback = await fetch(url, {
+    redirect: 'manual',
+    headers: { cookie: pair(start.headers.get('set-cookie')) },
+  })
+  const location = new URL(callback.headers.get('location'), app.origin)
+  const login = new URLSearchParams(location.hash.slice(1)).get('login')
+  const response = await post('session', { login }, pair(callback.headers.get('set-cookie')))
+  assert.equal(response.status, 200)
+  const session = await response.json()
+  const who = () =>
+    app.request('/_matrix/client/v3/account/whoami', undefined, session.access_token)
+  assert.equal((await who()).status, 200)
+  await new Promise((resolve) => setTimeout(resolve, mock.claims.exp * 1000 - Date.now() + 20))
+  assert.equal((await who()).status, 401)
+  assert.equal((await app.session({}, session.credential)).status, 401)
+})

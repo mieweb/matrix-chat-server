@@ -16,6 +16,7 @@ export async function openRoom(profile, options) {
   const identity = {
     authenticate: (id) => ({ id }),
     isActive: (id) => id === system || !!account.get(id),
+    isDeviceActive: (id, hash) => id === system || device(hash)?.account === id,
   }
   const makeServer = (federation) =>
     createMatrixServer({ serverName, storage, identity, federation })
@@ -118,19 +119,17 @@ export async function openRoom(profile, options) {
   }
   // Keep the renewable device credential separate from short-lived Matrix
   // tokens. A logout revokes every exchange made with this device credential.
+  const deviceQuery = db.prepare(`
+    SELECT s.account, g.room FROM devices d JOIN sessions s USING(credential)
+    LEFT JOIN guest_access g USING(credential)
+    WHERE d.token=? AND d.expires>? AND s.expires>?`)
+  function device(hash) {
+    const now = Date.now()
+    return deviceQuery.get(hash, now, now)
+  }
   function access(request, guest = false) {
     const token = bearer(request)
-    const now = Date.now()
-    if (
-      !token ||
-      !db
-        .prepare(
-          `SELECT 1 FROM devices d JOIN sessions s USING(credential) LEFT JOIN guest_access g USING(credential)
-        WHERE d.token=? AND d.expires>? AND s.expires>? AND g.room IS ?`,
-        )
-        .get(digest(token), now, now, guest ? room.id : null)
-    )
-      throw denied()
+    if (!token || device(digest(token))?.room !== (guest ? room.id : null)) throw denied()
     return token
   }
   function copySession(credential) {
@@ -166,28 +165,29 @@ export async function openRoom(profile, options) {
       if (guest)
         db.prepare('INSERT INTO guest_access VALUES (?,?)').run(digest(credential), room.id)
     }
+    // Bind the Matrix token before its first authenticated room operation.
+    // Time spent setting up the room counts against both session deadlines.
+    const started = Date.now()
     const auth = await active().exchange(id)
-    auth.expires_in_ms = Math.min(
-      auth.expires_in_ms,
-      lookup(credential, guest).expires - Date.now(),
-    )
-    const path = 'rooms/' + encodeURIComponent(room.id)
-    const members = await people(await getAdmin(), room.id)
-    if (!members.some((p) => p.id === auth.user_id)) {
-      await ownerRequest(path + '/invite', { user_id: auth.user_id })
-      await matrix(auth.access_token, 'POST', path + '/join', {})
-    }
-    db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run(
-      digest(auth.access_token),
-      digest(credential),
-      Date.now() + auth.expires_in_ms,
-    )
-    return {
-      ...auth,
-      credential,
-      room,
-      rooms: guest ? [room] : await visibleRooms(auth.access_token, auth.user_id),
-      people: await people(auth.access_token, room.id),
+    const expires = Math.min(started + auth.expires_in_ms, lookup(credential, guest).expires)
+    const hash = digest(auth.access_token)
+    db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run(hash, digest(credential), expires)
+    try {
+      const path = 'rooms/' + encodeURIComponent(room.id)
+      const members = await people(await getAdmin(), room.id)
+      if (!members.some((p) => p.id === auth.user_id)) {
+        await ownerRequest(path + '/invite', { user_id: auth.user_id })
+        await matrix(auth.access_token, 'POST', path + '/join', {})
+      }
+      const rooms = guest ? [room] : await visibleRooms(auth.access_token, auth.user_id)
+      const participants = await people(auth.access_token, room.id)
+      lookup(credential, guest)
+      const remaining = expires - Date.now()
+      if (remaining <= 0) throw denied()
+      return { ...auth, expires_in_ms: remaining, credential, room, rooms, people: participants }
+    } catch (error) {
+      db.prepare('DELETE FROM devices WHERE token=?').run(hash)
+      throw error
     }
   }
   return {

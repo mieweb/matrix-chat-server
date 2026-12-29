@@ -11,6 +11,9 @@ import {
   reconfirmationFor,
 } from '../dist/revisions.js'
 import { start, folder } from './launcher.mjs'
+import { routes } from '../cli/http.mjs'
+import { openProfile, digest } from '../cli/profile.mjs'
+import { openRoom } from '../cli/room.mjs'
 
 test('mode, profile and listener conflicts fail closed, temporary exit removes all files', async (t) => {
   const path = folder(t)
@@ -114,27 +117,102 @@ test('same-name participants retain separate permissions, revisions and confirma
   assert.equal((await app.session({}, alice.credential)).status, 200)
 })
 
+async function localRoom(t) {
+  const options = { mode: 'anon', temporary: true, room: 'general' }
+  const profile = openProfile(options)
+  t.after(profile.close)
+  const host = await openRoom(profile, options)
+  const session = await host.session({ name: 'A' })
+  const request = (path, init) =>
+    new Request('http://local/_matrix/client/v3/' + path, {
+      headers: { authorization: 'Bearer ' + session.access_token },
+      ...init,
+    })
+  return { host, profile, session, request, options }
+}
+
 test('revoking a browser session also fences an outstanding sync', async (t) => {
-  const app = await start(t, '--anon', '--temporary', '--port', '0')
-  const a = await app.session({ name: 'A' })
-  const b = await app.session({ name: 'B' })
-  const sync = '/_matrix/client/v3/sync'
-  const { next_batch } = await app.request(sync, undefined, a.access_token)
-  const pending = app.request(
-    sync + '?timeout=3000&since=' + encodeURIComponent(next_batch),
-    undefined,
-    a.access_token,
-  )
-  await new Promise((resolve) => setTimeout(resolve, 150))
-  assert.equal((await app.request('/api/logout', {}, a.credential)).status, 200)
-  const path =
-    '/_matrix/client/v3/rooms/' + encodeURIComponent(b.room.id) + '/send/m.room.message/after'
-  assert.equal(
-    (await app.request(path, { msgtype: 'm.text', body: 'after logout' }, b.access_token, 'PUT'))
-      .status,
-    200,
-  )
-  const response = await pending
-  assert.equal(response.status, 401)
-  assert.ok(!response.rooms)
+  const { host, profile, session, request, options } = await localRoom(t)
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  t.mock.method(host.server, 'handle', async () => {
+    entered.resolve()
+    await release.promise
+    return Response.json({ rooms: { join: {} } })
+  })
+  const sync = request('sync?timeout=3000')
+  const pending = routes(profile, host, options)(sync, new URL(sync.url))
+  await entered.promise
+  host.logout(session.credential)
+  release.resolve()
+  await assert.rejects(pending, { status: 401 })
+})
+
+for (const cause of ['logout', 'expiry']) {
+  test('a pending write cannot commit after device ' + cause, async (t) => {
+    const { host, profile, session, request, options } = await localRoom(t)
+    const other = await host.session({}, host.copySession(session.credential))
+    const read = profile.storage.read.bind(profile.storage)
+    const key = profile.serverName + '/session/' + digest(session.access_token)
+    let checks = 0
+    t.mock.method(profile.storage, 'read', async (id) => {
+      const row = await read(id)
+      // The second token resolution is the check immediately before commit.
+      if (id === key && ++checks === 2) {
+        if (cause === 'logout') host.logout(session.credential)
+        else
+          profile.db
+            .prepare('UPDATE sessions SET expires=? WHERE credential=?')
+            .run(Date.now(), digest(session.credential))
+      }
+      return row
+    })
+    const room = 'rooms/' + encodeURIComponent(session.room.id)
+    const send = request(room + '/send/m.room.message/late', {
+      method: 'PUT',
+      body: JSON.stringify({ msgtype: 'm.text', body: 'late' }),
+    })
+    const result = await routes(profile, host, options)(send, new URL(send.url))
+    assert.equal(checks, 2)
+    assert.equal(result.status, 401)
+    const { chunk } = await host.matrix(other.access_token, 'GET', room + '/messages?dir=f')
+    assert.ok(!chunk.some((event) => event.type === 'm.room.message'))
+  })
+}
+
+test('renewal rechecks the credential after the final room lookup', async (t) => {
+  const { host, session } = await localRoom(t)
+  const handle = host.server.handle
+  let lookups = 0
+  t.mock.method(host.server, 'handle', async (request) => {
+    const result = await handle(request)
+    if (new URL(request.url).pathname.endsWith('/members') && ++lookups === 2)
+      host.logout(session.credential)
+    return result
+  })
+  await assert.rejects(host.session({}, session.credential), { status: 401 })
+  assert.equal(lookups, 2)
+})
+
+test('the stored device deadline and returned lifetime include room setup time', async (t) => {
+  const { host, profile, session } = await localRoom(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const handle = host.server.handle
+  t.mock.method(host.server, 'handle', async (request) => {
+    const result = await handle(request)
+    now += 50
+    return result
+  })
+  const deadline = now + 1000
+  profile.db
+    .prepare('UPDATE sessions SET expires=? WHERE credential=?')
+    .run(deadline, digest(session.credential))
+  const renewed = await host.session({}, session.credential)
+  const { expires } = profile.db
+    .prepare('SELECT expires FROM devices WHERE token=?')
+    .get(digest(renewed.access_token))
+  assert.equal(expires, deadline)
+  assert.equal(now + renewed.expires_in_ms, deadline)
+  assert.ok(renewed.expires_in_ms > 0 && renewed.expires_in_ms < 1000)
 })
