@@ -1,16 +1,35 @@
-# [![Matrix Chat Server](assets/matrix-chat-server.webp)](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@0bf59db638f356533a13aea0ef10a1cff9644649/walkthrough/matrix-chat-server.mp4)
+# [![Matrix Chat Server](assets/matrix-chat-server.webp)](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@69a98c2112fedebaa5c4c5fe2da6325f62f7986c/walkthrough/matrix-chat-server.mp4)
 
-**[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · **[Watch the 84-second demo](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@0bf59db638f356533a13aea0ef10a1cff9644649/walkthrough/matrix-chat-server.mp4)** · [Embed chat in your app](#run-the-fastify-example)
+**[Watch the 1:42 demo](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@69a98c2112fedebaa5c4c5fe2da6325f62f7986c/walkthrough/matrix-chat-server.mp4)** · **[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · [Read the transcript](docs/walkthrough.md)
 
-Add chat to your TypeScript or JavaScript app. Keep rooms on your own server or use Matrix federation to share selected rooms with other servers.
+**Embed federated chat in your TypeScript or JavaScript app.** Suppose your team works with a design studio. Each team uses its own app, accounts and database. With Matrix Chat Server embedded in both apps, you can share a project room while keeping staff discussions and invoices private.
+
+[See the Fastify example](#run-the-fastify-example) · [Connect two servers](#embed-the-server-and-enable-federation)
 
 ## Try it now
 
-**In your browser**, [open the sandbox](https://superchat-lab.os.mieweb.org/matrix/) as Sam. Click **Edited** to see what Sam originally agreed to. [Try an edit across three servers](#what-did-sam-say-yes-to) without signing in. Use fictional messages only.
+**Catch a bait and switch.** In the [sandbox](https://superchat-lab.os.mieweb.org/matrix/), Sam said yes to coffee. The question now asks for help faking a medical emergency. Open **Edited** to see what Sam actually read. [Change the question on Fastify and reconfirm on Meteor](#what-did-sam-say-yes-to), then compare all three servers. No sign-in required. Use fictional messages only.
 
-**On two computers**, Alice and Bob each run one command on the same private network. [Watch from 0:30](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@0bf59db638f356533a13aea0ef10a1cff9644649/walkthrough/matrix-chat-server.mp4#t=30).
+**See what SuperChat can render.** [Watch the café assistant](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@69a98c2112fedebaa5c4c5fe2da6325f62f7986c/walkthrough/matrix-chat-server.mp4#t=48) in a separate UI example. SuperChat groups the calls under **Used 2 tools**. Open that row to see the sample order and brewing rate. Markdown, a typeset equation and a Mermaid diagram explain why 18 cups take six minutes.
 
-> **Preview** · Until `mxchat` is published on npm, [install it locally](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher.md#take-the-room-offline) on each computer first. Run the commands below from the install directory.
+**Run a private room on your computer.** [Watch the launcher](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@69a98c2112fedebaa5c4c5fe2da6325f62f7986c/walkthrough/matrix-chat-server.mp4#t=66) open SuperChat and store the conversation locally in SQLite.
+
+> **Preview** · Until `mxchat` is published on npm, [install it locally](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher.md#take-the-room-offline) and run this command from the install directory.
+
+```sh
+npx mxchat --anon
+```
+
+Choose a display name and start chatting. By default the room is reachable only on this computer. To verify the people who sign in, [configure OpenID Connect (OIDC)](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher-oidc.md) in a separate profile.
+
+<details>
+<summary>Invite a browser guest or share a room with another server</summary>
+
+A [browser guest](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher.md#invite-a-browser-on-your-lan) connects to your server and follows its sign-in policy. A [federated partner](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher-pairing.md) runs a separate server and receives a copy of the shared room’s history. Local rooms stay on their original server.
+
+Anonymous mode accepts a chosen name. OIDC verifies the account through an identity provider. Both modes use signed Matrix events. Each server sets its own sign-in policy, so every participating server must require OIDC if everyone in the room needs a verified identity.
+
+To try a shared room on a private network, install the preview on both computers. Start a new shared room separately from the local room above.
 
 1. **Alice starts the room** on her computer.
 
@@ -32,13 +51,15 @@ Add chat to your TypeScript or JavaScript app. Keep rooms on your own server or 
 
 Alice asks “Coffee after standup?” Bob replies “Yes!” Alice edits the question to “Coffee at 6 a.m.?” Bob can open **Edited** and choose **Reconfirm**. Alice sees his confirmation on her computer.
 
-[Invite a third person or join another room](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher-pairing.md#add-a-third-person-and-a-second-room) · [See the Fastify integration](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@0bf59db638f356533a13aea0ef10a1cff9644649/walkthrough/matrix-chat-server.mp4#t=66)
+[Invite a third person or join another room](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher-pairing.md#add-a-third-person-and-a-second-room)
+
+</details>
 
 ## What is Matrix Chat Server?
 
 **SuperChat displays the conversation. Matrix Chat Server hosts it.** You can embed either one in your application or use them together.
 
-[**SuperChat**](https://github.com/mieweb/ui/tree/20bf36ed22abf67d224ba0e071805d79fe25aa0e/src/components/SuperChat) is a React component in `@mieweb/ui` for conversations between people and AI agents. An agent can show a tool call and explain the result with a Mermaid diagram. A teammate can reply with a video or a voice note. The same thread can include Markdown, code, mathematical equations, tables, images and interactive widgets.
+[**SuperChat**](https://github.com/mieweb/ui/tree/20bf36ed22abf67d224ba0e071805d79fe25aa0e/src/components/SuperChat) is a React component in `@mieweb/ui` for conversations between people and AI agents. Your app supplies the tools. SuperChat can [show approval controls and group completed calls](https://github.com/mieweb/ui/blob/20bf36ed22abf67d224ba0e071805d79fe25aa0e/src/components/SuperChat/README.md#tool-calls--thinking) into one expandable line. Users can inspect the inputs and results. A teammate can reply with a video or a voice note. The same thread can include Markdown, code, tables, images and interactive widgets. [Optional plugins](https://github.com/mieweb/ui/blob/20bf36ed22abf67d224ba0e071805d79fe25aa0e/src/components/SuperChat/README.md#rich-markdown-plugins) render math with KaTeX and diagrams with Mermaid.
 
 **Matrix Chat Server** is the TypeScript backend in this repository. Embed it to give your application the core functions of a Matrix homeserver. Your app keeps its own accounts, HTTP server and database. The library manages room membership, stores messages and edits as events, and keeps participants’ devices in sync.
 
