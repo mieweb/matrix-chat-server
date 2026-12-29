@@ -115,19 +115,13 @@ Before upgrading, [pin the address of each private peer](docs/network-policy.md)
 
 ## Host and join SuperChat rooms with mxchat
 
-[Build and install the private launcher](docs/launcher.md) with Node 24 or later. Run `mxchat --anon` to chat on this computer. One local server can host group conversations and join other people’s rooms on a private network. All your rooms share one SQLite database, `~/.mxchat/chat.sqlite`. Use `--data-dir PATH` to select a different profile.
+[Build the private launcher](docs/launcher.md) with Node 24 or later. Run `mxchat --anon` to chat on this computer. To share a room across two computers, [run the pilot with npx](docs/launcher.md#run-with-npx) or use the installed commands below. Each person chooses a name in SuperChat and, if prompted, enters their own terminal code under **Room members → Connect terminal**.
 
-```sh
-# Host
-mxchat invite --anon --room design
+- **Alice** runs `mxchat invite --anon --room design`. She sends Bob the printed `mxchat://join#…` invitation privately. The command creates an invitation without contacting Bob.
+- **Bob** runs `mxchat join --anon` and pastes Alice’s invitation within five minutes. He reviews the [room permissions](docs/launcher-pairing.md#invite-someone-to-keep-a-local-copy) before typing `send` and `allow`.
+- **Both** compare all eight fingerprint groups over a trusted call before typing `yes`. Each computer keeps a copy of the shared history.
 
-# Guest
-mxchat join --anon
-```
-
-Paste the invitation at the guest prompt. Review the address and [what the room owner can share](docs/launcher-pairing.md#invite-someone-to-keep-a-local-copy). Type `send`, then `allow` to accept introductions to current and future members of this room. Compare fingerprints over a trusted channel before both typing `yes`.
-
-After the first guest joins, the owner can run `mxchat invite --room design` again in a second terminal for the next person. Each guest gets a separate invitation and a local copy of the room’s history. Run `mxchat join` again to accept another room’s invitation on the same server. Membership stays separate for each room. See the [three-person example](docs/launcher-pairing.md#add-a-third-person-and-a-second-room) or run `mxchat --help federation` offline.
+For [a third person or a second room](docs/launcher-pairing.md#add-a-third-person-and-a-second-room), leave each server running. Alice runs `mxchat invite --room design` again in another terminal for each new guest. Bob can run `mxchat join` to accept another room’s invitation. Each profile uses one SQLite database at `~/.mxchat/chat.sqlite`. Use `--data-dir PATH` to choose another profile.
 
 ## Run the Fastify example
 

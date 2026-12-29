@@ -168,9 +168,9 @@ and run `mxchat attach` in a second terminal on each computer. Approve its
 code in that computer’s browser.
 
 1. **Alice** runs `mxchat pair` for a new empty room. For an existing
-   link, she runs `mxchat pair --room NAME --member FULL_MXID` with the
-   room and Bob’s full Matrix user ID. She sends Bob just the value of
-   `code` from the JSON output.
+   link, she runs `mxchat rooms`, then `mxchat pair --room 'ROOM_ID' --member FULL_MXID`.
+   She substitutes the full quoted room ID and Bob’s full Matrix user ID.
+   She sends Bob just the value of `code` from the JSON output.
 2. **Bob** runs `mxchat connect`, pastes Alice’s code at the prompt and
    sends Alice just the `code` from his answer.
 3. **Alice** runs `mxchat accept` and pastes Bob’s answer. The answer

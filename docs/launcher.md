@@ -34,8 +34,11 @@ Host and join rooms on a private network
   mxchat join --anon                   Paste a federation invitation when prompted
   Use --oidc ISSUER --client-id ID in place of --anon for OIDC.
   Both commands start or reuse one local server and enable its peer listener.
-  As guest, review the prompts before typing send, then allow. The room owner
-  can share your identity and server address with current and future members.
+  If prompted, enter your own code under Room members → Connect terminal.
+  Host sends the printed mxchat://join#… invitation privately to the guest.
+  Guest pastes it within five minutes, then reviews each prompt before typing
+  send and allow. The owner can share your identity and server address with
+  current and future members of this room.
   Compare fingerprints on a trusted call before both typing yes.
 
 Continue with the running server in a second terminal
@@ -74,10 +77,29 @@ Transfer only the locally built `mxchat-0.1.0-alpha.0.tgz` to a new project dire
 
 ```sh
 npm install --offline --ignore-scripts --no-audit --no-fund ./mxchat-0.1.0-alpha.0.tgz
-./node_modules/.bin/mxchat --anon --no-open
+export PATH="$PWD/node_modules/.bin:$PATH"
+mxchat --help
 ```
 
-For a one-off test from the directory containing the private tarball, use `npx --offline --yes --package=./mxchat-0.1.0-alpha.0.tgz mxchat --anon --port 0`. This uses the local package. No public npm release is required.
+The PATH change applies to this terminal. Run `mxchat --anon` for a local room, or [share a room with another server](launcher-pairing.md#invite-someone-to-keep-a-local-copy).
+
+### Run with npx
+
+You can also skip the install step. Copy the same private tarball to both computers. Run each command from the directory containing the file on that computer. The explicit local path and `--offline` keep npm from fetching a package by name.
+
+On Alice’s computer, run
+
+```sh
+npx --offline --yes --package=./mxchat-0.1.0-alpha.0.tgz mxchat invite --anon --room design
+```
+
+On Bob’s computer, run
+
+```sh
+npx --offline --yes --package=./mxchat-0.1.0-alpha.0.tgz mxchat join --anon
+```
+
+Each person connects their own terminal to SuperChat if prompted. Alice sends Bob only the printed `mxchat://join#…` invitation privately. Bob pastes it at the prompt within five minutes. [Review the room permissions and verify the fingerprints](launcher-pairing.md#invite-someone-to-keep-a-local-copy) before approving.
 
 The default room is `general`. Use `--port 0` to select a free port. The browser keeps a device credential per installation and origin for up to 30 days. Use the same port and browser profile across restarts to keep your identity. Signing out revokes that device. Anonymous identities have no password recovery. An identical display name creates a different account.
 
