@@ -78,8 +78,32 @@ async function ready(c) {
   }
   throw new Error('Launcher did not start')
 }
-docker(['network', 'create', '--internal', '--subnet', ip(0) + '/24', net])
+// The detached hosts run until explicitly removed, including on Ctrl+C.
+let ownsNetwork = false
+function cleanup() {
+  if (!ownsNetwork) return
+  ownsNetwork = false
+  for (const command of [...clients.map((id) => ['rm', '-fv', id]), ['network', 'rm', net]]) {
+    try {
+      docker(command)
+    } catch {
+      console.error('Docker cleanup failed for', command.at(-1))
+      process.exitCode = 1
+    }
+  }
+}
+for (const [signal, code] of [
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+]) {
+  process.once(signal, () => {
+    cleanup()
+    process.exit(code)
+  })
+}
 try {
+  docker(['network', 'create', '--internal', '--subnet', ip(0) + '/24', net])
+  ownsNetwork = true
   const a = computer(2),
     b = computer(3),
     third = computer(4)
@@ -128,6 +152,5 @@ try {
   )
   process.exitCode = 1
 } finally {
-  for (const id of clients) docker(['rm', '-fv', id])
-  docker(['network', 'rm', net])
+  cleanup()
 }
