@@ -231,6 +231,24 @@ async function paste(action) {
   }
 }
 
+// The pairing API can infer a sole peer. Never do that for a destructive
+// command typed at a shell, or silently discard a second target.
+function checkTarget(action, { values, positionals, tokens }) {
+  const flags = tokens.filter((token) => token.kind === 'option')
+  const only = (...names) => {
+    if ('data-dir' in values) names.push('data-dir')
+    return flags.length === names.length && names.every((name) => values[name]?.trim())
+  }
+  if (action === 'remove' && (positionals.length || !only('room', 'member')))
+    throw new UserError('Usage: mxchat remove --room NAME --member FULL_MXID')
+  if (action === 'disconnect' && (positionals.length || !only('peer')))
+    throw new UserError('Usage: mxchat disconnect --peer SERVER')
+  if (action === 'revoke' && (positionals.length !== 1 || !positionals[0].trim() || !only()))
+    throw new UserError('Usage: mxchat revoke ID')
+  if (action === 'decline' && (positionals.length || !only()))
+    throw new UserError('Usage: mxchat decline')
+}
+
 export async function runCommand(action, args) {
   let parsed
   try {
@@ -238,11 +256,13 @@ export async function runCommand(action, args) {
     parsed = parseArgs({
       args,
       allowPositionals: true,
+      tokens: true,
       options: { 'data-dir': text, name: text, room: text, peer: text, member: text },
     })
   } catch {
     throw new UserError('Invalid command options.')
   }
+  checkTarget(action, parsed)
   const { values, positionals } = parsed
   const needsInput = ['connect', 'accept', 'approve'].includes(action)
   if (needsInput && positionals.length)

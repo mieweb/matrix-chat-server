@@ -2,11 +2,12 @@ import { isDeepStrictEqual } from 'node:util'
 import { answerPath, receiveAnswer, sendAnswer } from './invitation.mjs'
 import { sharedRoomTarget, UserError } from './profile.mjs'
 import { membership } from '../dist/rooms.js'
+import { retireRoomDeliveries } from '../dist/federation/outbox.js'
 import { roomStore } from '../dist/room-store.js'
 import { pairingCodes } from './peer-code.mjs'
 import { prepareRoom, publishRoom } from './peer-room.mjs'
 import { records, select } from './links.mjs'
-import { peerNetwork } from './peer-network.mjs'
+import { peerNetwork, retired as retiredActor } from './peer-network.mjs'
 import { readRoster } from './roster.mjs'
 
 const requirePair = (ok, message = 'Unexpected pairing step. Check status first.') => {
@@ -145,7 +146,7 @@ export async function createPairing({
     if (!codes.match(link.local) || network.unavailable.has(name)) return 'address-changed'
     if (store.paused(name)) return 'paused'
     if (link.removed) return 'removed'
-    if (blocked.has(name)) return 'blocked'
+    if (blocked.has(name) || refresh.get(link)?.backoff) return 'blocked'
     return link.joined ? 'linked' : 'waiting'
   }
   function summary(link) {
@@ -346,30 +347,65 @@ export async function createPairing({
 
   // Only the selected room owner can introduce people. An offline owner
   // leaves the previously verified directory available for direct traffic.
-  async function refreshRoster(link) {
-    const actors = await readRoster({
+  function requestRoster(link) {
+    return readRoster({
       serverName,
       signer,
       owner: link.remote,
       roomId: link.roomId,
+      known: link.contacts,
       codes,
     })
+  }
+
+  async function installRoster(link, actors) {
     const known = link.contacts ?? []
-    for (const contact of known) {
-      const actor = actors.find((a) => a.userId === contact.userId)
-      requirePair(
-        actor &&
-          actor.key === contact.key &&
-          (actor.retired ||
-            contact.retired ||
-            (actor.endpoint === contact.endpoint && actor.certificate === contact.certificate)),
-        'A room introduction changed an existing server identity.',
-      )
-    }
     if (isDeepStrictEqual(known, actors)) return link
     const next = { ...link, contacts: actors }
     await replace(link, next)
     return next
+  }
+
+  const scheduleRefresh = (link) => refresh.set(link, { due: Date.now() + 4000 })
+
+  // Only the read runs outside the command queue. Replacing a link, pausing
+  // its owner or closing the profile invalidates that exact request.
+  function pollRoster(link, force) {
+    const prior = refresh.get(link)
+    if (prior?.pending || (!force && prior?.due > Date.now())) return
+    const request = { pending: true, backoff: prior?.backoff }
+    refresh.set(link, request)
+    function complete(actors) {
+      if (stopped || refresh.get(link) !== request) return
+      serial(async () => {
+        if (stopped || refresh.get(link) !== request || link.removed) return
+        try {
+          const room = await storage.readRoom(link.roomId)
+          if (stopped) return
+          if (
+            !room ||
+            [link.local, link.remote].some((a) => membership(room, a.userId) !== 'join')
+          ) {
+            update(link, { removed: true })
+            refresh.delete(link)
+            return
+          }
+          if (actors) {
+            // A kick may have arrived while this signed roster was in flight.
+            const current = actors.map((actor) =>
+              membership(room, actor.userId) === 'leave' ? retiredActor(actor) : actor,
+            )
+            scheduleRefresh(await installRoster(link, current))
+            return
+          }
+        } catch {
+          // Keep the last verified roster if a request or installation failed.
+        }
+        const backoff = Math.min(60_000, (request.backoff || 4000) * 2)
+        refresh.set(link, { backoff, due: Date.now() + backoff })
+      })
+    }
+    requestRoster(link).then(complete, () => complete())
   }
 
   async function synchronize(link, force) {
@@ -394,13 +430,13 @@ export async function createPairing({
         if (!link.trusted) update(link, { trusted: true })
         // Install author keys first. A late join can contain signed events
         // from other guests, including people who have since left.
-        if (link.introductions) link = await refreshRoster(link)
+        if (link.introductions) link = await installRoster(link, await requestRoster(link))
         await scope(link).server.federation.rooms.membership.join(roomId, local.userId)
         room = await storage.readRoom(roomId)
       }
       if (stateOf(local) !== 'join' || stateOf(remote) !== 'join') return
       update(link, { joined: true, trusted: true })
-      refresh.set(link, Date.now() + 4000)
+      scheduleRefresh(link)
     }
     if (stateOf(local) !== 'join' || stateOf(remote) !== 'join') {
       update(link, { removed: true })
@@ -416,15 +452,26 @@ export async function createPairing({
       })
       registered.add(link)
     }
-    if (
-      link.introductions &&
-      role === 'guest' &&
-      (force || Date.now() >= (refresh.get(link) ?? 0))
-    ) {
-      refresh.set(link, Date.now() + 4000)
-      link = await refreshRoster(link)
-      refresh.set(link, Date.now() + 4000)
+    if (link.introductions && role === 'guest') pollRoster(link, force)
+  }
+
+  async function retireIntroductions() {
+    const retired = new Map()
+    for (const [id, room] of network.rooms) {
+      // Keep direct routes for the owner's kick and any in-flight events.
+      // Another local account may still have the same introduction.
+      const keep = new Set(room.links.map((link) => link.remote.serverName))
+      const ended = new Set()
+      for (const link of room.links) {
+        for (const actor of link.contacts ?? []) {
+          if (link.removed || actor.retired) ended.add(actor.serverName)
+          else keep.add(actor.serverName)
+        }
+      }
+      for (const name of keep) ended.delete(name)
+      if (ended.size) retired.set(id, ended)
     }
+    if (retired.size) await retireRoomDeliveries(storage, serverName, retired)
   }
 
   async function deliver(force = false) {
@@ -439,6 +486,7 @@ export async function createPairing({
     }
     // A failure at one destination must never prevent other queues draining.
     const pending = await network.server.federation.pending()
+    if (pending) await retireIntroductions()
     await Promise.all(
       [...network.routes.keys()].filter(network.online).map(async (destination) => {
         try {
@@ -448,6 +496,7 @@ export async function createPairing({
         }
       }),
     )
+    const checks = []
     for (const [roomId, room] of network.rooms) {
       if (!force && (repairs.get(roomId) ?? 0) > Date.now()) continue
       repairs.set(roomId, Date.now() + 60_000)
@@ -459,13 +508,14 @@ export async function createPairing({
         continue
       for (const destination of saved.graph.destinations) {
         if (!room.online(destination)) continue
-        try {
-          await room.server.federation.rooms.repair(roomId, destination)
-        } catch {
-          failed.add(destination)
-        }
+        checks.push(
+          room.server.federation.rooms
+            .repair(roomId, destination)
+            .catch(() => failed.add(destination)),
+        )
       }
     }
+    await Promise.all(checks)
     blocked.clear()
     for (const name of failed) blocked.add(name)
   }
@@ -488,6 +538,10 @@ export async function createPairing({
       'Select one server with --peer SERVER. Run mxchat status to see the choices.',
     )
     return [...candidates][0]
+  }
+
+  function cancelRefreshes(name) {
+    for (const link of refresh.keys()) if (link.remote.serverName === name) refresh.delete(link)
   }
 
   async function command(action, options) {
@@ -525,6 +579,7 @@ export async function createPairing({
         break
       case 'disconnect': {
         const name = targetServer(options)
+        cancelRefreshes(name)
         store.revoke(name)
         network = await build(links)
         break
@@ -532,6 +587,7 @@ export async function createPairing({
       case 'pause':
       case 'resume': {
         const name = targetServer(options)
+        if (action === 'pause') cancelRefreshes(name)
         store.pause(name, action === 'pause')
         if (action === 'resume') await deliver(true)
         break
@@ -635,6 +691,7 @@ export async function createPairing({
     },
     async close() {
       stopped = true
+      refresh.clear()
       clearTimeout(timer)
       await idle
     },

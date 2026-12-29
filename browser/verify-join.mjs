@@ -221,7 +221,17 @@ test(
     await expect(messages(page).first()).toContainText('Only in the second room')
     await capture(page, 'multiple-rooms')
 
-    execFileSync(process.execPath, [binary, 'remove', '--room', second, '--data-dir', host.dataDir])
+    const member = (await secondHost.wait(/^Peer\s+Sam\s+(@\S+)/m))[1]
+    execFileSync(process.execPath, [
+      binary,
+      'remove',
+      '--room',
+      second,
+      '--member',
+      member,
+      '--data-dir',
+      host.dataDir,
+    ])
     await expect(choose).toHaveValue(local)
     await expect(choose.locator('option')).toHaveCount(3)
     await expect(page.getByText(/no longer have access/)).toBeVisible()

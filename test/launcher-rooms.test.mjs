@@ -128,6 +128,33 @@ async function share(host, guest, name, beforeJoin) {
   return id
 }
 
+test('destructive CLI commands require an explicit target even with only one peer', async (t) => {
+  const [alice, bob] = await Promise.all(['Alice', 'Bob'].map((name) => installation(t, name)))
+  const room = await share(alice, bob, 'Design')
+  for (const args of [
+    ['remove'],
+    ['remove', 'Bob'],
+    ['remove', '--room', room],
+    ['remove', '--member', bob.user],
+    ['remove', '--room', room, '--member', ''],
+    ['remove', '--room', room, '--member', bob.user, 'extra'],
+    ['disconnect'],
+    ['disconnect', 'typo'],
+    ['disconnect', '--peer', ''],
+    ['disconnect', '--peer', bob.server, 'extra'],
+    ['disconnect', '--peer', bob.server, '--room', room],
+    ['disconnect', '--peer', 'typo', '--peer', bob.server],
+    ['decline', 'extra'],
+    ['revoke'],
+    ['revoke', 'id', 'extra'],
+  ])
+    await assert.rejects(alice.cli(...args), /Usage: mxchat/)
+  assert.equal(JSON.parse(await alice.cli('status')).state, 'linked')
+  assert.deepEqual(await alice.people(room), ['Alice', 'Bob'])
+  await alice.cli('disconnect', '--peer', bob.server)
+  assert.equal(JSON.parse(await alice.cli('status')).state, 'disabled')
+})
+
 test(
   'one server joins two rooms and hosts a third with independent membership and delivery',
   { timeout: 120000 },
@@ -315,6 +342,52 @@ test(
       await eventually(() => alice.contents(ops), ['New schedule', 'Confirmed'])
     } finally {
       await Promise.all([alice.stop(), bob.stop()])
+    }
+  },
+)
+
+test(
+  'a retired introduction cannot strand deliveries to the same peer in another room',
+  { timeout: 120000 },
+  async (t) => {
+    const peers = await Promise.all(['Alice', 'Bob', 'Carol'].map((name) => installation(t, name)))
+    const [alice, bob, carol] = peers
+    try {
+      const design = await share(alice, bob, 'Design')
+      await share(alice, carol, design)
+      await eventually(() => bob.people(design), ['Alice', 'Bob', 'Carol'])
+      const ops = await share(carol, bob, 'Operations')
+      const retry = async (peer) => JSON.parse(await peer.cli('retry'))
+      await eventually(async () => (await retry(bob)).pending, 0)
+
+      // The first delivery reaches Bob's FIFO and fails at Carol. Pausing
+      // Bob's side keeps the next two deliveries staged in the room store.
+      await carol.cli('pause', '--peer', bob.server)
+      await bob.cli('talk', '--room', design, 'First sketch')
+      const blocked = await retry(bob)
+      assert.equal(blocked.links.find((link) => link.roomId === ops).state, 'blocked')
+      assert.equal(blocked.pending, 1)
+      await bob.cli('pause', '--peer', carol.server)
+      await bob.cli('talk', '--room', design, 'Second sketch')
+      await bob.cli('talk', '--room', ops, 'Schedule')
+      assert.equal((await retry(bob)).pending, 3)
+      await eventually(() => alice.contents(design), ['First sketch', 'Second sketch'])
+      await bob.stop()
+
+      await alice.cli('remove', '--room', design, '--member', bob.user)
+      await eventually(() => carol.people(design), ['Alice', 'Carol'])
+      await retry(carol)
+      await bob.restart()
+      await bob.rooms(ops)
+      await bob.denied(design)
+      await eventually(async () => (await retry(bob)).pending, 1)
+      await carol.cli('resume', '--peer', bob.server)
+      await bob.cli('resume', '--peer', carol.server)
+      await bob.cli('talk', '--room', ops, 'Handoff')
+      await eventually(async () => (await retry(bob)).pending, 0)
+      await eventually(() => carol.contents(ops), ['Schedule', 'Handoff'])
+    } finally {
+      await Promise.all(peers.map((peer) => peer.stop()))
     }
   },
 )

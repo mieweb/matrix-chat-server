@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { records } from '../cli/links.mjs'
+import { createPairing } from '../cli/pair.mjs'
+import { retired } from '../cli/peer-network.mjs'
+import { createMemoryStorage } from '../dist/storage.js'
 import { listen } from '../cli/http.mjs'
 import { credentials } from '../cli/network.mjs'
 import { pairingCodes } from '../cli/peer-code.mjs'
@@ -45,7 +50,15 @@ async function setup(t) {
   host.lookup = (name) => (name === guest.serverName ? guest.actor : undefined)
   host.roster = async (id, origin) =>
     id === roomId && origin === guest.serverName ? [other, former] : undefined
-  return { host, guest, owner, other, former, read: () => readRoster({ ...guest, owner, roomId }) }
+  return {
+    host,
+    guest,
+    owner,
+    other,
+    former,
+    tlsCert: tls.cert,
+    read: () => readRoster({ ...guest, owner, roomId }),
+  }
 }
 
 test('a signed roster gives a member the other servers for only its approved room', async (t) => {
@@ -161,4 +174,142 @@ test('even a signed response cannot substitute a prior challenge, a different ro
   host.roster = async () => [other]
   host.rewrite = ({ body }) => signed({ ...body, padding: 'x'.repeat(65536) })
   await assert.rejects(read(), /Unable to verify/)
+})
+
+// Hold real, signed HTTPS roster responses while observing the launcher's
+// delivery schedule independently of Matrix history and transaction traffic.
+async function joinedRooms(t, count, autoRetry = false) {
+  const { host, guest, owner, other, tlsCert } = await setup(t)
+  const db = new DatabaseSync(':memory:')
+  const links = records(db)
+  for (let i = 0; i < count; i++) {
+    links.save({
+      roomId: '!' + String(i).padStart(24, '0') + ':' + owner.serverName,
+      local: guest.actor,
+      remote: owner,
+      role: 'guest',
+      introductions: true,
+      joined: true,
+      trusted: true,
+      contacts: [other],
+    })
+  }
+  const room = {
+    graph: { destinations: [owner.serverName, other.serverName] },
+    events: [owner, guest.actor, other].map((actor) => ({
+      type: 'm.room.member',
+      state_key: actor.userId,
+      content: { membership: 'join' },
+    })),
+  }
+  const sent = []
+  const pairing = await createPairing({
+    db,
+    storage: { ...createMemoryStorage(), readRoom: async () => room },
+    serverName: guest.serverName,
+    signingKey: guest.signer.privateKey,
+    endpoint: guest.actor.endpoint,
+    tlsCert,
+    autoRetry,
+    onRoom() {},
+    makeServer: () => ({
+      federation: {
+        ready: async () => {},
+        pending: async () => 1,
+        flush: async (name) => sent.push(name),
+        rooms: { repair: async () => {} },
+      },
+    }),
+  })
+  t.after(async () => {
+    await pairing.close()
+    db.close()
+  })
+  return { host, owner, other, links, room, pairing, sent }
+}
+
+test(
+  'four slow rosters leave healthy traffic, local commands and shutdown available',
+  { timeout: 5000 },
+  async (t) => {
+    const { host, owner, other, links, pairing, sent } = await joinedRooms(t, 4)
+    const release = Promise.withResolvers()
+    const requests = []
+    const hold = async (id) => {
+      requests.push(id)
+      await release.promise
+      return [other]
+    }
+    host.roster = hold
+    try {
+      await pairing.command('retry')
+      await t.waitFor(() => assert.equal(requests.length, 4))
+      assert.equal(new Set(requests).size, 4)
+      assert.ok(sent.includes(other.serverName))
+      await pairing.command('retry')
+      const { links: active } = await pairing.command('status')
+      assert.equal(active.length, 4)
+      await pairing.command('pause', { peer: owner.serverName })
+      assert.equal(requests.length, 4)
+
+      // A pause invalidates the old reads. All four signed replacements
+      // after resume must commit without overwriting one another.
+      host.roster = async () => [retired(other)]
+      await pairing.command('resume', { peer: owner.serverName })
+      const allRetired = () => links.load().every((link) => link.contacts[0].retired)
+      await t.waitFor(() => assert.ok(allRetired()))
+
+      // Close with four fresh requests still outstanding. Neither they
+      // nor the superseded responses may write to the closed profile.
+      host.roster = hold
+      await pairing.command('retry')
+      await t.waitFor(() => assert.equal(requests.length, 8))
+      await pairing.close()
+      let replies = 0
+      host.rewrite = (reply) => {
+        replies++
+        return reply
+      }
+      release.resolve()
+      await t.waitFor(() => assert.equal(replies, 8))
+      assert.ok(allRetired())
+    } finally {
+      release.resolve()
+    }
+  },
+)
+
+test('automatic roster retries back off and a late list cannot reopen a kicked guest', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const { host, other, room, links, pairing } = await joinedRooms(t, 1, true)
+  let requests = 0
+  host.roster = async () => {
+    requests++
+    return undefined
+  }
+  await pairing.command('retry')
+  await t.waitFor(async () => assert.equal((await pairing.command('status')).state, 'blocked'))
+  t.mock.timers.tick(5000)
+  await pairing.command('status')
+  assert.equal(requests, 1)
+  const release = Promise.withResolvers()
+  host.roster = async () => {
+    requests++
+    await release.promise
+    return [other]
+  }
+  try {
+    t.mock.timers.tick(5000)
+    await t.waitFor(() => assert.equal(requests, 2))
+    room.events.push({
+      type: 'm.room.member',
+      state_key: other.userId,
+      content: { membership: 'leave' },
+    })
+    release.resolve()
+    await t.waitFor(() => assert.ok(links.load()[0].contacts[0].retired))
+    assert.equal((await pairing.command('status')).state, 'linked')
+  } finally {
+    release.resolve()
+  }
 })

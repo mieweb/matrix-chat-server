@@ -87,7 +87,7 @@ function checkActors(actors, owner, recipient, codes) {
   }
 }
 
-export async function readRoster({ serverName, signer, owner, roomId, codes }) {
+export async function readRoster({ serverName, signer, owner, roomId, codes, known = [] }) {
   try {
     checkRoom(roomId, owner.serverName)
     const nonce = randomBytes(24).toString('base64url')
@@ -106,6 +106,16 @@ export async function readRoster({ serverName, signer, owner, roomId, codes }) {
       { serverName, key: publicKey(signer), endpoint: codes.endpoint },
       codes,
     )
+    for (const contact of known) {
+      const actor = body.actors.find((a) => a.userId === contact.userId)
+      check(
+        actor &&
+          actor.key === contact.key &&
+          (actor.retired ||
+            contact.retired ||
+            (actor.endpoint === contact.endpoint && actor.certificate === contact.certificate)),
+      )
+    }
     return body.actors
   } catch {
     throw new UserError('Unable to verify room introductions.')
