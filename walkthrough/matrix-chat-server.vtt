@@ -1,0 +1,76 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.500
+What did Sam just say yes to?
+
+00:00:04.500 --> 00:00:06.600
+Sam agreed to coffee.
+
+00:00:06.600 --> 00:00:10.000
+Then Alex changed the question to something completely different.
+
+00:00:10.000 --> 00:00:12.000
+Open the edit history.
+
+00:00:12.000 --> 00:00:15.000
+There’s the original question, and when it changed.
+
+00:00:15.000 --> 00:00:18.300
+Alex suggests coffee tomorrow instead.
+
+00:00:18.300 --> 00:00:21.000
+That edit travels from Fastify to Meteor.
+
+00:00:21.000 --> 00:00:26.000
+Sam reads the new question and reconfirms with one click.
+
+00:00:26.000 --> 00:00:30.000
+All three servers now agree.
+
+00:00:30.000 --> 00:00:33.000
+Now, try it on two computers.
+
+00:00:33.000 --> 00:00:36.000
+Start with the same local package on each.
+
+00:00:36.000 --> 00:00:40.000
+Alice uses npx to invite someone to the design room.
+
+00:00:40.000 --> 00:00:42.000
+Bob runs join.
+
+00:00:42.000 --> 00:00:48.000
+They each pick a name and connect their own terminal in SuperChat.
+
+00:00:48.000 --> 00:00:51.600
+Alice sends Bob the five-minute invitation privately.
+
+00:00:51.600 --> 00:00:54.000
+He pastes it at the prompt.
+
+00:00:54.000 --> 00:00:56.300
+Bob checks who can connect.
+
+00:00:56.300 --> 00:01:00.000
+They compare fingerprints on a call before they both say yes.
+
+00:01:00.000 --> 00:01:02.400
+Now each computer keeps a copy.
+
+00:01:02.400 --> 00:01:06.000
+Even edits and reconfirmations travel between them.
+
+00:01:06.000 --> 00:01:08.500
+Here’s the part for developers.
+
+00:01:08.500 --> 00:01:11.000
+Keep your accounts and database.
+
+00:01:11.000 --> 00:01:14.000
+Mount the Matrix server in your app.
+
+00:01:14.000 --> 00:01:19.600
+Add fully functional chat to your own TypeScript or JavaScript app,
+
+00:01:19.600 --> 00:01:23.900
+and federate the rooms you choose.
