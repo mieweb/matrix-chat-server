@@ -61,7 +61,8 @@ export function routes(profile, host, options, guest = false) {
           headers: { location: '/#login=' + login, 'set-cookie': cookie },
         })
       } catch {
-        throw new UserError('Sign-in failed. Return to your room and try again.', 401)
+        // Never reflect provider errors, authorization codes or guest invitations.
+        return new Response(null, { status: 303, headers: { location: '/#sign-in-failed' } })
       }
     }
     if (method === 'POST' && pathname === '/api/session') {

@@ -20,6 +20,8 @@ const fragment = new URLSearchParams(location.hash.slice(1))
 if (location.hash) history.replaceState(null, '', '/')
 const login = fragment.get('login')
 const invite = fragment.get('invite')
+const signInFailed = fragment.has('sign-in-failed')
+const sessionEnded = 'Your session ended. Please join again.'
 
 function Brand() {
   return (
@@ -42,7 +44,7 @@ function Scope({ info, shared }) {
   )
 }
 
-function Join({ info, credential, start, initialError }) {
+function Join({ info, credential, start, initialError, invite }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(initialError)
   const needsInvite = info.guestOnly && !invite && !credential
@@ -87,7 +89,9 @@ function Join({ info, credential, start, initialError }) {
         </h1>
         <p>
           {needsInvite
-            ? 'Ask the host for an invitation to this room.'
+            ? signInFailed
+              ? 'If the invitation expired, ask the host for a new link.'
+              : 'Ask the host for an invitation to this room.'
             : invite
               ? 'Joining gives you access to earlier messages in this room.'
               : oidc
@@ -257,10 +261,9 @@ function Chat({ session, info, signOut }) {
     async (signal) =>
       createClient(room.id, session, signal, {
         async refreshMembers() {
-          const result = await request('people?roomId=' + encodeURIComponent(room.id), {
-            signal,
-            token: await session.getToken(),
-          })
+          const result = await session.authorized((token) =>
+            request('people?roomId=' + encodeURIComponent(room.id), { signal, token }),
+          )
           if (!signal.aborted) setMembers(result.people)
         },
       }),
@@ -338,6 +341,7 @@ function App({ info }) {
   const key = 'superchat/' + info.serverName + (info.guestOnly ? '/' + info.room.id : '')
   const [credential, setCredential] = useState(() => storage.getItem(key))
   const [session, setSession] = useState()
+  const [invitation, setInvitation] = useState(invite)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
@@ -345,7 +349,17 @@ function App({ info }) {
     try {
       const grant = await request('session', { token, body })
       storage.setItem(key, grant.credential)
-      setSession(withRenewal(grant))
+      setInvitation(null)
+      setSession(
+        withRenewal(grant, () => {
+          // A late response from a previous session must not remove a new login.
+          if (storage.getItem(key) !== grant.credential) return
+          storage.removeItem(key)
+          setCredential(null)
+          setSession(null)
+          setError(sessionEnded)
+        }),
+      )
     } catch (error) {
       // The host validates the existing session before consuming an invitation.
       // Let the visitor sign in again with that same, still unused link.
@@ -366,6 +380,12 @@ function App({ info }) {
       try {
         if (login) await start({ login })
         else if (credential && !invite) await start({}, credential)
+        else if (info.mode === 'oidc' && signInFailed)
+          setError(
+            info.guestOnly
+              ? 'Sign-in failed. Reopen your original invitation in a new tab to try again.'
+              : 'Sign-in failed. Please try again.',
+          )
       } catch (err) {
         if (!login && ![401, 403].includes(err.status)) {
           setError('Couldn’t open your session. Reload to try again.')
@@ -375,11 +395,7 @@ function App({ info }) {
           storage.removeItem(key)
           setCredential(null)
         }
-        setError(
-          login
-            ? 'This sign-in link is no longer valid.'
-            : 'Your session ended. Please join again.',
-        )
+        setError(login ? 'This sign-in link is no longer valid.' : sessionEnded)
       } finally {
         setLoading(false)
       }
@@ -395,7 +411,15 @@ function App({ info }) {
       </p>
     )
   if (!session)
-    return <Join info={info} credential={credential} start={start} initialError={error} />
+    return (
+      <Join
+        info={info}
+        credential={credential}
+        start={start}
+        initialError={error}
+        invite={invitation}
+      />
+    )
   return (
     <Chat
       session={session}
