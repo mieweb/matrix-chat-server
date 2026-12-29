@@ -1,4 +1,5 @@
-import { UserError } from './profile.mjs'
+import { answerPath, receiveAnswer, sendAnswer } from './invitation.mjs'
+import { label, UserError } from './profile.mjs'
 import { membership } from '../dist/rooms.js'
 import { roomStore } from '../dist/room-store.js'
 import { pairingCodes } from './peer-code.mjs'
@@ -47,7 +48,8 @@ export async function createPairing({
   const signer = { keyId: 'ed25519:chat', privateKey: signingKey }
   const codes = pairingCodes({ serverName, endpoint, tlsCert, signer })
   const store = records(db)
-  const localOnly = makeServer(false)
+  // Sign room events locally even while waiting for the first peer.
+  const localOnly = makeServer({ signer, peers: [], rooms: true, dynamicMembership: true })
   let server = localOnly
   let link = store.read()
   let draft,
@@ -57,6 +59,31 @@ export async function createPairing({
     nextRepair = 0,
     renew = false
   if (link && store.revoked(link.remote.serverName)) link = null
+
+  // A crash or the next delivery tick can fall between the countersigned
+  // Matrix invite committing and the launcher recording that both approved.
+  // Only that exact exchange survives expiry of the original pairing code.
+  async function resolveExpiry() {
+    if (!link || link.trusted || link.joined || link.expires > Date.now()) return
+    const { roomId, role, local, remote } = link
+    const { data } = await roomStore(serverName, storage).read(roomId)
+    const room = data.rooms.find((r) => r.id === roomId)
+    const approved =
+      role === 'host'
+        ? room?.graph?.dynamic &&
+          room.creator === local.userId &&
+          ['invite', 'join'].includes(membership(room, remote.userId))
+        : data.invitations?.some(
+            ({ invite }) =>
+              invite.room_id === roomId &&
+              invite.sender === remote.userId &&
+              invite.state_key === local.userId,
+          )
+    if (approved) return changed({ trusted: true })
+    store.save(null)
+    link = undefined
+    server = localOnly
+  }
 
   function canUse() {
     return link && codes.match(link.local) && (link.trusted || link.expires > Date.now())
@@ -96,7 +123,8 @@ export async function createPairing({
     await chat.federation.ready()
     return chat
   }
-  if (canUse()) {
+  await resolveExpiry()
+  if (link && codes.match(link.local)) {
     try {
       codes.pin(link.remote)
     } catch {
@@ -125,11 +153,14 @@ export async function createPairing({
       const peer = role === 'host' ? answer?.actor : offer.actor
       return {
         state: answer ? 'confirm' : 'offering',
+        invitation: offer.nonce,
         role,
         roomId: offer.roomId,
+        roomName: offer.roomName,
         expires: offer.expires,
         ...(peer && {
           peer: peer.serverName,
+          peerName: peer.name,
           endpoint: peer.endpoint,
           member: peer.userId,
           peerFingerprint: codes.peerFingerprint(peer),
@@ -143,6 +174,7 @@ export async function createPairing({
       state: currentState(),
       role,
       roomId,
+      roomName: link.roomName,
       peer: remote.serverName,
       endpoint: remote.endpoint,
       member: remote.userId,
@@ -152,22 +184,63 @@ export async function createPairing({
     }
   }
 
+  // Only this explicit operation can create a shareable room. Never change
+  // m.federate on a local room or copy its messages into a new history.
+  async function inviteRoom(userId, name) {
+    requirePair(!link, 'This profile already has a peer. Use status or a separate --data-dir.')
+    requirePair(
+      !db.prepare('SELECT 1 FROM local_rooms WHERE name=?').get(name),
+      'That room is private. Choose a different --room for shared messages.',
+    )
+    const existing = db
+      .prepare('SELECT id, peer FROM shared_rooms WHERE participant=? AND name=?')
+      .get(userId, name)
+    if (existing) {
+      requirePair(!existing.peer, 'This room already has a peer. Choose a different --room.')
+      const room = await storage.readRoom(existing.id)
+      requirePair(
+        room?.graph?.dynamic && room.creator === userId && !room.graph.destinations.length,
+      )
+      return existing
+    }
+    const id = await localOnly.federation.rooms.membership.create(userId)
+    await onRoom({ id, name, userId, peerId: null, peerName: null })
+    return { id }
+  }
+
   // Each side must approve the same transcript. No remote request, registration
   // or delegated room access is made when a code is simply pasted.
-  async function propose(action, { userId, code, name }) {
+  async function propose(action, { userId, code, name, roomName }) {
     requirePair(!draft)
     const own = codes.local(userId, name)
+    if (action === 'invite') {
+      const shared = label(roomName ?? 'Shared', 'shared room name')
+      const { id } = await inviteRoom(userId, shared)
+      const packet = codes.offer(own, id, shared)
+      draft = { role: 'host', offer: packet.body }
+      return { ...(await report()), code: packet.code }
+    }
     if (action === 'pair') {
       requirePair(!link || (link.role === 'host' && link.local.userId === userId))
       const room = link ? undefined : await prepareRoom(serverName, signer, userId)
-      const packet = codes.offer(own, link?.roomId ?? room.id)
+      const packet = codes.offer(own, link?.roomId ?? room.id, link?.roomName)
       draft = { role: 'host', offer: packet.body, room }
       return { ...(await report()), code: packet.code }
     }
     const packet = codes.answer(own, code)
+    if (action === 'join')
+      requirePair(
+        packet.offer.roomName && !link,
+        'Use an mxchat invite invitation and a profile without an active peer.',
+      )
     checkParticipants('guest', own, packet.offer.actor, packet.offer.roomId)
     store.consume(packet.offer)
-    draft = { role: 'guest', offer: packet.offer, answer: packet.body }
+    draft = {
+      role: 'guest',
+      offer: packet.offer,
+      answer: packet.body,
+      response: action === 'join' ? packet.code : undefined,
+    }
     return { ...(await report()), code: packet.code }
   }
 
@@ -188,6 +261,7 @@ export async function createPairing({
       local,
       remote,
       roomId,
+      roomName: offer.roomName,
       expires,
       fingerprint,
       joined: !!link?.joined,
@@ -205,6 +279,7 @@ export async function createPairing({
   }
 
   async function synchronize(repair = false) {
+    await resolveExpiry()
     if (!exposed()) return
     const { role, roomId, local, remote } = link
     const api = server.federation
@@ -237,7 +312,7 @@ export async function createPairing({
     } else if (!registered) {
       await onRoom({
         id: roomId,
-        name: 'Shared · ' + roomId.slice(1, 9),
+        name: link.roomName ?? 'Shared · ' + roomId.slice(1, 9),
         userId: local.userId,
         peerId: remote.userId,
         peerName: remote.name,
@@ -264,41 +339,43 @@ export async function createPairing({
     }
   }
 
+  function accept(code) {
+    requirePair(
+      !stopped && draft?.role === 'host' && !draft.answer && draft.offer.expires > Date.now(),
+    )
+    const answer = codes.accept(draft.offer, code)
+    checkParticipants('host', draft.offer.actor, answer.actor, draft.offer.roomId)
+    draft.answer = answer
+  }
+
   async function command(action, options) {
     requirePair(!stopped)
     if (draft && draft.offer.expires <= Date.now()) draft = undefined
-    // An unanswered approval must not strand this profile forever. A saved
-    // Matrix invitation or membership survives interruption and is never
-    // silently discarded to open a new relationship.
-    if (link && !link.trusted && !link.joined && link.expires <= Date.now()) {
-      const room = await storage.readRoom(link.roomId)
-      const invited = room && membership(room, link.remote.userId)
-      const received = (await roomStore(serverName, storage).read()).data.invitations?.some(
-        (i) => i.invite.room_id === link.roomId && i.invite.state_key === link.local.userId,
-      )
-      if (!invited && !received) {
-        store.save(null)
-        link = undefined
-        server = localOnly
-      }
-    }
+    await resolveExpiry()
     switch (action) {
+      case 'invite':
+      case 'join':
       case 'pair':
       case 'connect':
         return propose(action, options)
-      case 'accept': {
-        requirePair(draft?.role === 'host' && !draft.answer)
-        const answer = codes.accept(draft.offer, options.code)
-        checkParticipants('host', draft.offer.actor, answer.actor, draft.offer.roomId)
-        draft.answer = answer
+      case 'accept':
+        accept(options.code)
         break
-      }
+      case 'send-answer':
+        requirePair(
+          draft?.response &&
+            options.userId === draft.answer.actor.userId &&
+            options.fingerprint === codes.fingerprint(draft.offer, draft.answer),
+        )
+        await sendAnswer(codes.pin(draft.offer.actor), draft.response)
+        draft.response = undefined
+        break
       case 'approve':
         await approve(options)
         await deliver(false)
         break
       case 'decline':
-        requirePair(draft)
+        requirePair(draft && (!options.invitation || options.invitation === draft.offer.nonce))
         draft = undefined
         break
       case 'disconnect':
@@ -361,10 +438,38 @@ export async function createPairing({
     get server() {
       return canUse() ? server : localOnly
     },
+    // Membership can arrive before the next delivery tick updates shared_rooms.
+    peerName(roomId, userId) {
+      if (link?.roomId === roomId && link.remote.userId === userId) return link.remote.name
+    },
+    focus(userId) {
+      if (
+        draft?.role === 'host' &&
+        draft.offer.roomName &&
+        draft.offer.actor.userId === userId &&
+        draft.offer.expires > Date.now()
+      )
+        return draft.offer.roomId
+      if (link?.joined && !link.removed && link.roomName && link.local.userId === userId)
+        return link.roomId
+    },
     command: (action, options = {}) => serial(() => command(action, options)),
     async handle(request) {
       const denied = () => new Response(null, { status: 404 })
-      if (!exposed() || new URL(request.url).origin !== endpoint) return denied()
+      const url = new URL(request.url)
+      if (url.origin !== endpoint) return denied()
+      if (url.pathname === answerPath) {
+        if (stopped || draft?.role !== 'host' || !draft.offer.roomName || draft.answer || link)
+          return denied()
+        const current = draft
+        return receiveAnswer(request, (code) =>
+          serial(() => {
+            requirePair(draft === current)
+            accept(code)
+          }),
+        )
+      }
+      if (!exposed()) return denied()
       const current = link
       try {
         if (!(await permitted(request, current)) || !exposed() || current !== link) return denied()

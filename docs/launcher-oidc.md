@@ -1,15 +1,17 @@
-# Sign in to a local Matrix Chat installation
+# Sign in to mxchat
 
 Register a **public OpenID Connect client** with your identity provider. Enable the [authorization code flow with S256 PKCE](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1) and the `openid profile` scopes. Set token endpoint authentication to `none`. The launcher does not take a client secret. Use an issuer whose discovery document, authorization endpoint, token endpoint and signing keys are available over trusted HTTPS.
 
 1. Pick a fixed listener port. Register the exact callback on each origin you intend to serve. For example, register `http://127.0.0.1:3443/api/oidc/callback` for the local browser. For a LAN listener at `https://192.168.1.10:4433`, register `https://192.168.1.10:4433/api/oidc/callback` as well. Use a provider that permits the chosen origins and a certificate trusted by every visiting browser. Avoid wildcard callbacks.
-2. Start the installed command with the exact issuer identifier from discovery and the public client ID. Replace both example values and use a fresh profile for a new identity configuration.
+2. Start the installed command with the exact issuer identifier from discovery and the public client ID. Replace both example values. If you already registered a client, keep its original ID when switching to mxchat. Use a fresh profile for a new identity configuration.
 
    ```sh
-   matrix-chat --oidc https://identity.example/tenant --client-id matrix-chat --port 3443
+   mxchat --oidc https://identity.example/tenant --client-id mxchat --port 3443
    ```
 
 3. Open the displayed URL and sign in. Use the same browser profile for the whole exchange. Visitors must also satisfy the room's invitation policy. Enabling OIDC alone opens no LAN listener and establishes no federation trust.
+
+For [two independent installations](launcher-pairing.md), use the same `--oidc ISSUER --client-id ID` options in place of `--anon` on `mxchat invite` or `mxchat join`. Sign in locally before approving your terminal code. Both people still verify the pairing fingerprint.
 
 ## What a login proves
 

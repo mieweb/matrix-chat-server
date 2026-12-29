@@ -107,7 +107,7 @@ test(
     await button('Room members').click()
     const run = (action) =>
       execFileSync(process.execPath, [binary, action, '--data-dir', app.path], { encoding: 'utf8' })
-    const code = /[a-f0-9]{12}$/.exec(run('join').trim())[0]
+    const code = /[a-f0-9]{12}$/.exec(run('attach').trim())[0]
     await button('Connect terminal').click()
     await page.getByLabel('One-time code').fill(code)
     await button('Approve terminal').click()

@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { createServer as secureServer } from 'node:https'
 import { readFileSync } from 'node:fs'
 import { UserError } from './profile.mjs'
+import { answerPath } from './invitation.mjs'
 import { bearer } from './room.mjs'
 import { payload } from '../dist/request.js'
 import { MatrixError } from '../dist/index.js'
@@ -21,7 +22,9 @@ export function routes(profile, host, options, guest = false) {
     if (
       guest &&
       options.pairing &&
-      (pathname.startsWith('/_matrix/key/') || pathname.startsWith('/_matrix/federation/'))
+      (pathname === answerPath ||
+        pathname.startsWith('/_matrix/key/') ||
+        pathname.startsWith('/_matrix/federation/'))
     )
       return options.pairing.handle(request)
     if (guest && options.network.peerOnly) throw new UserError('Unknown endpoint.', 404)
@@ -38,6 +41,8 @@ export function routes(profile, host, options, guest = false) {
       const data = readFileSync(new URL('../dist/browser/' + file, import.meta.url))
       return new Response(data, { headers: { 'content-type': type } })
     }
+    if (!guest && method === 'GET' && pathname === '/api/rooms')
+      return Response.json(await host.roomList(request))
     if (method === 'GET' && pathname === '/api/info')
       return Response.json({
         room: host.room,
@@ -46,6 +51,7 @@ export function routes(profile, host, options, guest = false) {
         temporary: options.temporary,
         lan: !!options.guestOrigin,
         guestOnly: guest,
+        pairing: !guest && !!options.pairing,
       })
     if (options.oidc && method === 'POST' && pathname === '/api/oidc/start') {
       const { invite } = await payload(request)

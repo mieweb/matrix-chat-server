@@ -55,7 +55,14 @@ export function federation(
   config: FederationOptions,
   push?: PushHook,
 ) {
-  if (!config || !Array.isArray(config.peers) || !config.peers.length || !config.signer)
+  // A dynamic room can have local history before its first invitation.
+  // An empty allowlist authorizes no network peers, including for backfill.
+  if (
+    !config ||
+    !Array.isArray(config.peers) ||
+    (!config.peers.length && !(config.rooms === true && config.dynamicMembership === true)) ||
+    !config.signer
+  )
     throw new Error('Expected a signing identity and explicit federation peers')
   const limits = requestLimits(config.limits)
   const { allowHistory, profile } = config

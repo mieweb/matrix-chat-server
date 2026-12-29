@@ -1,17 +1,17 @@
 // Run inside one disposable computer. No device tokens leave this instance.
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { randomUUID, createPrivateKey } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { request } from 'node:https'
-import { DatabaseSync } from 'node:sqlite'
-import { authorization } from './node_modules/matrix-chat/dist/federation/signing.js'
+import { openProfile } from './node_modules/mxchat/cli/profile.mjs'
+import { authorization } from './node_modules/mxchat/dist/federation/signing.js'
 import {
   CONTEXT,
   RECONFIRM,
   contextFor,
   projectTimeline,
   reconfirmationFor,
-} from './node_modules/matrix-chat/dist/revisions.js'
+} from './node_modules/mxchat/dist/revisions.js'
 
 const [action, arg] = process.argv.slice(2)
 const url = 'http://127.0.0.1:8787'
@@ -39,11 +39,11 @@ if (action === 'ready') {
   process.exit(0)
 }
 if (action === 'third') {
-  // Use this installation's real signing identity without moving keys off-host.
-  const db = new DatabaseSync('profile/chat.sqlite', { readOnly: true })
-  const { name: origin, key } = db.prepare('SELECT name,key FROM installation').get()
-  db.close()
-  const signer = { keyId: 'ed25519:chat', privateKey: createPrivateKey(key) }
+  // Use this installation's own identity before its server locks the profile.
+  const profile = openProfile({ dataDir: 'profile', mode: 'anon' })
+  const { serverName: origin, signingKey: privateKey } = profile
+  profile.close()
+  const signer = { keyId: 'ed25519:chat', privateKey }
   const ca = readFileSync(0, 'utf8')
   const room = encodeURIComponent(arg)
   const destination = arg.split(':')[1]
@@ -91,7 +91,7 @@ if (action === 'init') {
   const session = await api('/api/session', null, { name: arg }, 'POST')
   writeFileSync('session.json', JSON.stringify(session), { mode: 0o600 })
   const { owner } = JSON.parse(readFileSync('profile/running.json'))
-  const challenge = await api('/api/command', owner, { action: 'join' }, 'POST')
+  const challenge = await api('/api/command', owner, { action: 'attach' }, 'POST')
   const code = challenge.output.match(/[a-f0-9]{12}$/)[0]
   await api('/api/terminal', session.credential, { code }, 'POST')
   process.exit(0)

@@ -1,6 +1,7 @@
 // Requires the local Node 24 image and a packed launcher. No published ports,
 // Internet route, preconfigured peer, volume containing a checkout or host keys.
-import { execFileSync } from 'node:child_process'
+import { acceptInvitation, prompts } from '../test/launcher.mjs'
+import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -15,7 +16,7 @@ const docker = (args, input) =>
     stdio: ['pipe', 'pipe', 'pipe'],
   }).trim()
 const { version } = JSON.parse(readFileSync('package.json'))
-const tarball = resolve('matrix-chat-' + version + '.tgz')
+const tarball = resolve('mxchat-' + version + '.tgz')
 const net = 'chat-check-' + randomUUID()
 const clients = []
 const subnet = process.env.CHAT_TEST_SUBNET ?? '172.29.219'
@@ -44,30 +45,37 @@ function computer(n) {
   clients.push(id)
   const run = (args, input) => docker(['exec', '-i', id, ...args], input)
   run(['npm', 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', './chat.tgz'])
-  const cli = './node_modules/.bin/matrix-chat'
-  docker([
-    'exec',
-    '-d',
-    id,
-    cli,
-    '--anon',
-    '--no-open',
-    '--peer-only',
-    '--address',
-    ip(n),
-    '--data-dir',
-    'profile',
-  ])
+  const cli = './node_modules/.bin/mxchat'
+  const start = () =>
+    docker([
+      'exec',
+      '-d',
+      id,
+      cli,
+      '--anon',
+      '--no-open',
+      '--peer-only',
+      '--address',
+      ip(n),
+      '--data-dir',
+      'profile',
+    ])
   return {
     id,
+    start,
     publicCert: () => run(['cat', 'profile/lan-' + ip(n) + '.pem']),
     checkPeer: (room, address, cert) => run(['node', 'worker.mjs', 'third', room, address], cert),
     worker: (...args) => run(['node', 'worker.mjs', ...args]),
-    command: (action, input) =>
-      JSON.parse(run([cli, action, '--data-dir', 'profile'], input ? input + '\n' : '')),
+    command: (action) => JSON.parse(run([cli, action, '--data-dir', 'profile'])),
+    prompt: (action, ...args) =>
+      prompts(
+        spawn('docker', ['exec', '-i', id, cli, action, '--data-dir', 'profile', ...args]),
+        action,
+      ),
   }
 }
-async function ready(c) {
+async function startAndWait(c) {
+  c.start()
   for (let i = 0; i < 30; i++) {
     try {
       c.worker('ready')
@@ -107,26 +115,25 @@ try {
   const a = computer(2),
     b = computer(3),
     third = computer(4)
-  await Promise.all([a, b, third].map(ready))
-  third.worker('isolation', ip(2))
+  await Promise.all([a, b].map(startAndWait))
   a.worker('init', 'Alex')
   b.worker('init', 'Sam')
-  const offer = a.command('pair')
-  const answer = b.command('connect', offer.code)
-  const agreed = a.command('accept', answer.code)
-  assert.equal(agreed.fingerprint, answer.fingerprint)
-  b.command('approve', answer.fingerprint)
-  a.command('approve', agreed.fingerprint)
+  const host = a.prompt('invite', '--room', 'design')
+  const room = (await host.wait(/Shared room  #design  (!\S+)\r?\n/))[1]
+  const offer = (await host.wait(/Invitation  (mxchat:\/\/join#[\w-]+)\r?\n/))[1]
+  a.worker('ask', room)
+  const guest = b.prompt('join')
+  assert.equal(await acceptInvitation(host, guest, offer), room)
+  console.log('Both servers linked the invited room with its original question.')
   function drain() {
     for (const peer of [b, a]) assert.equal(peer.command('retry').state, 'linked')
   }
   drain()
-  const room = offer.roomId
   a.worker('other', room)
   third.checkPeer(room, ip(2), a.publicCert())
+  await startAndWait(third)
+  third.worker('isolation', ip(2))
   console.log('Private listener unreachable from third host. Nonmembers denied.')
-  a.worker('ask', room)
-  drain()
   docker(['network', 'disconnect', net, b.id])
   a.worker('edit', room)
   b.worker('reply', room)

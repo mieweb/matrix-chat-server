@@ -64,7 +64,7 @@ async function installation(t, browser, name, width) {
   await button(page, 'Join room').click()
   await connected(page)
   await send(page, 'Device-only note from ' + name)
-  const code = /[a-f0-9]{12}$/.exec(run('join'))?.[0]
+  const code = /[a-f0-9]{12}$/.exec(run('attach'))?.[0]
   assert.ok(code)
   await button(page, 'Room members').click()
   await button(page, 'Connect terminal').click()

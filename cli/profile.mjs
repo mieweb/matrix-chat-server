@@ -1,5 +1,13 @@
 import { randomBytes, generateKeyPairSync, createPrivateKey, createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, lstatSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  lstatSync,
+  rmSync,
+  writeFileSync,
+  unlinkSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,7 +15,7 @@ import { createEventStorage, createSQLiteStorage } from '../dist/index.js'
 
 export const secret = () => randomBytes(32).toString('base64url')
 export const digest = (value) => createHash('sha256').update(value).digest('hex')
-export const directory = (path) => resolve(path ?? join(homedir(), '.matrix-chat'))
+export const directory = (path) => resolve(path ?? join(homedir(), '.mxchat'))
 
 export class UserError extends Error {
   constructor(message, status = 400) {
@@ -38,12 +46,20 @@ function privateFolder(path) {
     throw new UserError('Choose a private, owner-only data directory (mode 0700).')
 }
 
-// A separate SQLite lock is released by the OS even on a hard crash. Never
-// delete another process's lock or infer ownership from a stale PID.
+// Keep the file lock across commits without holding an open transaction.
+// The OS releases it on a crash, even if running.json survives.
+function takeOwnership(db) {
+  try {
+    db.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT')
+  } catch (error) {
+    if (error.errcode !== 5 && error.errcode !== 6) throw error // SQLITE_BUSY or SQLITE_LOCKED
+    throw new UserError('Profile in use. Stop the other server or choose a different --data-dir.')
+  }
+}
+
 export function openProfile({ dataDir, temporary, mode, issuer, clientId }) {
-  const path = temporary ? mkdtempSync(join(tmpdir(), 'matrix-chat-')) : directory(dataDir)
-  let lock,
-    db,
+  const path = temporary ? mkdtempSync(join(tmpdir(), 'mxchat-')) : directory(dataDir)
+  let db,
     running = false
   function close() {
     if (running) {
@@ -55,18 +71,23 @@ export function openProfile({ dataDir, temporary, mode, issuer, clientId }) {
       }
     }
     db?.close()
-    lock?.close()
     if (temporary) rmSync(path, { recursive: true, force: true })
   }
   try {
     privateFolder(path)
-    lock = new DatabaseSync(join(path, 'lock.sqlite'))
-    try {
-      lock.exec('BEGIN EXCLUSIVE')
-    } catch {
-      throw new UserError('Profile in use. Stop the other server or choose a different --data-dir.')
-    }
     db = new DatabaseSync(join(path, 'chat.sqlite'))
+    takeOwnership(db)
+    // Older launchers lock a separate file. Check for a live owner when
+    // reopening such a profile, without creating or deleting a legacy lock.
+    const legacy = join(path, 'lock.sqlite')
+    if (existsSync(legacy)) {
+      const previous = new DatabaseSync(legacy)
+      try {
+        takeOwnership(previous)
+      } finally {
+        previous.close()
+      }
+    }
     db.exec(`
       CREATE TABLE IF NOT EXISTS installation (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1), name TEXT UNIQUE, key TEXT, auth TEXT

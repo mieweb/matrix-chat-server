@@ -124,6 +124,7 @@ export function Conversation({
   connect,
   readOnly = false,
   onConflict,
+  onDraftChange,
   tools,
   notice,
   connectedLabel,
@@ -311,6 +312,7 @@ export function Conversation({
               placeholder={placeholder}
               onDraftChange={(text) => {
                 draft.current = text ? (draft.current ?? draftContext(messages)) : null
+                onDraftChange?.(text)
               }}
               composerProps={{
                 onEdit: () => {

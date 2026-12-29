@@ -26,12 +26,16 @@ test('short help comes from the manual and links to the installed guide', (t) =>
   const { stdout } = run(t, ['--help'])
   const manual = readFileSync(new URL('../docs/launcher.md', import.meta.url), 'utf8')
   const reference = manual.split('```text\n')[1].split('```')[0]
-  assert.match(reference, /^matrix-chat .*--anon/)
-  assert.match(reference, /matrix-chat --help federation/)
+  assert.match(reference, /^mxchat .*--anon/)
+  assert.match(reference, /mxchat --help federation/)
   assert.ok(stdout.startsWith(reference))
   assert.ok(stdout.includes(guide.href))
   assert.ok(!stdout.includes('\x1b'), 'piped help should contain only plain text')
-  const { gitHead } = JSON.parse(readFileSync(new URL('package.json', root)))
+  const { gitHead, name, bin } = JSON.parse(readFileSync(new URL('package.json', root)))
+  if (process.env.MATRIX_CHAT_BINARY) {
+    assert.equal(name, 'mxchat')
+    assert.deepEqual(bin, { mxchat: 'cli/mxchat.mjs' })
+  }
   if (gitHead)
     assert.ok(
       stdout.includes(

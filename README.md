@@ -113,9 +113,19 @@ After `npm ci`, run `sh test/with-document-dbs.sh --native` to [share a room bet
 
 Before upgrading, [pin the address of each private peer](docs/network-policy.md) and review [federation request limits, signing keys and offline restore](docs/federation-security.md).
 
-## Run a standalone SuperChat room
+## Run a standalone SuperChat room with mxchat
 
-[Build the private launcher](docs/launcher.md) and run `npm run chat -- --anon` for a loopback-only SQLite room with the SuperChat web component. Use `--temporary` for a disposable session. The launcher has a separate offline installer. Run `matrix-chat --help federation` to read [how two installations verify each other and who can read their messages](docs/launcher-pairing.md).
+[Build and install the private launcher](docs/launcher.md) with Node 24 or later. Run `mxchat --anon` to chat on this computer. To share a room between two installations on a private network, run one command on each computer.
+
+```sh
+# Host
+mxchat invite --anon --room design
+
+# Guest
+mxchat join --anon
+```
+
+Paste the host’s invitation at the guest prompt. [Verify the connection together](docs/launcher-pairing.md) before approving it. Each server keeps its own copy of the shared room in `~/.mxchat/chat.sqlite`. Use `--data-dir PATH` to choose a different profile. For the offline walkthrough, run `mxchat --help federation`.
 
 ## Run the Fastify example
 

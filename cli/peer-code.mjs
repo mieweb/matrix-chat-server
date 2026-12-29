@@ -1,4 +1,4 @@
-import { UserError } from './profile.mjs'
+import { label, UserError } from './profile.mjs'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { privateAddress } from './network.mjs'
 import { canonical, publicKey, signature, verified } from '../dist/federation/signing.js'
@@ -10,8 +10,17 @@ const lifetime = 5 * 60_000
 const digest = (value) => createHash('sha256').update(canonical(value)).digest('hex')
 const display = (value) => digest(value).slice(0, 32).match(/.{4}/g).join('-')
 
+export function isPairingCode(value) {
+  return typeof value === 'string' && value.length <= 16384 && /^[\w-]+$/.test(value)
+}
+
 function check(ok) {
   if (!ok) throw new UserError('Invalid, expired or incompatible pairing code')
+}
+
+function checkRoomName(value) {
+  if (value !== undefined)
+    check(label(value, 'room name') === value && !/[\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value))
 }
 
 // The pasted codes carry pins, never a Matrix access token or a private key.
@@ -31,7 +40,7 @@ function pin(actor, loopback) {
       typeof name === 'string' &&
       name.trim() &&
       Buffer.byteLength(name) <= 255 &&
-      !/[\p{Cc}\p{Bidi_Control}]/u.test(name),
+      !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(name),
   )
   const cert = new X509Certificate(Buffer.from(certificate, 'base64url'))
   check(
@@ -72,7 +81,7 @@ export function pairingCodes({ serverName, endpoint, tlsCert, signer }) {
   }
   function read(code, expected) {
     try {
-      check(typeof code === 'string' && code.length <= 16384 && /^[\w-]+$/.test(code))
+      check(isPairingCode(code))
       const packet = JSON.parse(Buffer.from(code, 'base64url').toString('utf8'))
       const { body, signature: sig } = packet
       check(Buffer.from(canonical(packet)).toString('base64url') === code)
@@ -98,12 +107,14 @@ export function pairingCodes({ serverName, endpoint, tlsCert, signer }) {
     }
   }
   const nonce = () => randomBytes(24).toString('base64url')
-  function offer(actor, roomId) {
+  function offer(actor, roomId, roomName) {
+    checkRoomName(roomName)
     const body = {
       version: protocol,
       kind: 'offer',
       actor,
       roomId,
+      ...(roomName !== undefined && { roomName }),
       nonce: nonce(),
       expires: Date.now() + lifetime,
     }
@@ -111,6 +122,7 @@ export function pairingCodes({ serverName, endpoint, tlsCert, signer }) {
   }
   function answer(actor, code) {
     const offer = read(code, 'offer')
+    checkRoomName(offer.roomName)
     check(
       typeof offer.roomId === 'string' &&
         /^![\w-]{24}:/.test(offer.roomId) &&

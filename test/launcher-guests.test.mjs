@@ -82,7 +82,7 @@ test('only local owner can grant an invited browser access, scoped to one room a
     (await site.request('/api/command', { action: 'share' }, alice.credential)).status,
     403,
   )
-  command('join', '--name', 'Alex')
+  command('attach', '--name', 'Alex')
   assert.match(command('rooms'), /#general/)
   assert.match(command('who'), /Sam/)
   const link = command('share')

@@ -7,7 +7,7 @@ import { createServer } from 'node:https'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 
-export const clientId = 'matrix-chat'
+export const clientId = 'mxchat'
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 
 // Production discovery, code exchange, JWT signature validation and identity
