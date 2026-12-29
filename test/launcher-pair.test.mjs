@@ -173,6 +173,24 @@ test('a countersigned Matrix invitation survives a restart after the pairing cod
   assert.deepEqual((await b.api('joined_rooms')).joined_rooms, [roomId])
 })
 
+for (const outcome of ['declined', 'unreachable']) {
+  test('an expired ' + outcome + ' invitation does not block a fresh pair', async (t) => {
+    const a = await install(t, 'alice'),
+      b = await install(t, 'bob'),
+      c = await install(t, 'carol')
+    const { offer, fingerprint, roomId } = await prepare(a, b)
+    if (outcome === 'unreachable') await new Promise((resolve) => b.listener.close(resolve))
+    await a.command('approve', { fingerprint })
+    if (outcome === 'declined') await b.command('decline')
+    assert.ok(!b.paths.some((path) => path.includes('/invite/')))
+    t.mock.method(Date, 'now', () => offer.expires + 1)
+    await a.restart()
+    assert.equal((await a.command('status')).state, 'disabled')
+    await assert.rejects(a.command('retry'))
+    assert.notEqual((await prepare(a, c)).roomId, roomId)
+  })
+}
+
 test('a lost invite acknowledgement recovers the same room after expiry and restart', async (t) => {
   const a = await install(t, 'alice'),
     b = await install(t, 'bob')
@@ -186,6 +204,9 @@ test('a lost invite acknowledgement recovers the same room after expiry and rest
     invites.map((invite) => invite.room_id),
     [roomId],
   )
+  // A later failed key check cannot rule out that earlier countersignature.
+  await b.pairing.close()
+  await a.command('retry')
   t.mock.method(Date, 'now', () => offer.expires + 1)
   await a.restart()
   await b.restart()

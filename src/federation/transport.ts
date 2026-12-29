@@ -119,9 +119,11 @@ export function connection(origin: string, signer: Signer, peer: Peer) {
     uri: string,
     content?: object,
     method: 'GET' | 'PUT' | 'POST' = content ? 'PUT' : 'GET',
+    beforeSend?: () => void,
   ) {
     await verifyPeer()
     const header = authorization({ origin, destination, method, uri, content }, signer)
+    beforeSend?.()
     return getResponse(uri, header, content, method)
   }
   return { keyId, publicKey, verifyOnly, verifyPeer, signed }

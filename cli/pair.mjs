@@ -425,10 +425,13 @@ export async function createPairing({
     if (!link.joined) {
       const members = scope(link).server.federation.rooms.membership
       if (role === 'host' && !['invite', 'join'].includes(stateOf(remote))) {
-        // The guest can commit its countersignature even if the reply is lost.
-        // Preserve this room for retries without granting general peer access.
-        if (!link.inviting) update(link, { inviting: true })
-        await members.invite(roomId, local.userId, remote.userId)
+        // A failed key check cannot have delivered an invite. Once a signed
+        // PUT is dispatched, a lost reply may hide a durable countersignature.
+        await members.invite(roomId, local.userId, remote.userId, () => {
+          if (link.inviting) return
+          requirePair(link.expires > Date.now())
+          update(link, { inviting: true })
+        })
         update(link, { trusted: true, inviting: false })
         return
       }

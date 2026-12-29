@@ -234,6 +234,8 @@ async function joinedRooms(t, count, autoRetry = false) {
     })),
   }
   const sent = []
+  // OpenSSL uses the wall clock. Freeze time only after it issues the certificate.
+  if (autoRetry) t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
   const pairing = await createPairing({
     db,
     storage: { ...createMemoryStorage(), readRoom: async () => room },
@@ -340,7 +342,6 @@ test(
 )
 
 test('automatic roster retries back off and a late list cannot reopen a kicked guest', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
   const { host, other, room, links, pairing } = await joinedRooms(t, 1, true)
   let requests = 0
   host.roster = async () => {
