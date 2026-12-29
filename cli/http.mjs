@@ -1,0 +1,127 @@
+import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { UserError } from './profile.mjs'
+import { bearer } from './room.mjs'
+import { payload } from '../dist/request.js'
+import { MatrixError } from '../dist/index.js'
+
+const assets = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/panel.js', ['panel.js', 'text/javascript']],
+  ['/panel.css', ['panel.css', 'text/css']],
+])
+const policy =
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+export function routes(profile, host, options) {
+  return async (request, url) => {
+    const { pathname, searchParams } = url
+    const { method } = request
+    if (method === 'GET' && assets.has(pathname)) {
+      const [file, type] = assets.get(pathname)
+      const data = readFileSync(new URL('../dist/browser/' + file, import.meta.url))
+      return new Response(data, { headers: { 'content-type': type } })
+    }
+    if (method === 'GET' && pathname === '/api/info')
+      return Response.json({
+        room: host.room,
+        serverName: profile.serverName,
+        mode: options.mode,
+        temporary: options.temporary,
+        lan: false,
+        guestOnly: false,
+      })
+    if (method === 'POST' && pathname === '/api/session')
+      return Response.json(await host.session(await payload(request), bearer(request)))
+    if (method === 'POST' && pathname === '/api/logout') {
+      host.logout(bearer(request))
+      return Response.json({})
+    }
+    if (method === 'GET' && pathname === '/api/people')
+      return Response.json({
+        people: await host.people(host.access(request), searchParams.get('roomId')),
+      })
+    if (pathname.startsWith('/_matrix/client/')) {
+      if (pathname !== '/_matrix/client/versions' && pathname !== '/_matrix/client/v3/login')
+        host.access(request)
+      // Only the private host can create, invite or change memberships.
+      if (
+        method === 'POST' &&
+        pathname !== '/_matrix/client/v3/logout' &&
+        !/^\/_matrix\/client\/v3\/user\/[^/]+\/filter$/.test(pathname)
+      )
+        throw new UserError('Room administration is private.', 403)
+      return host.server.handle(request)
+    }
+    throw new UserError('Unknown endpoint.', 404)
+  }
+}
+
+export async function listen(port, route) {
+  let origin
+  const listener = createServer(async (req, res) => {
+    const controller = new AbortController()
+    res.once('close', () => controller.abort())
+    try {
+      if (
+        !origin ||
+        req.headers.host !== origin.slice(origin.indexOf('//') + 2) ||
+        !req.url.startsWith('/') ||
+        req.url.startsWith('//')
+      )
+        throw new UserError('Invalid host.', 403)
+      const url = new URL(req.url, origin)
+      if (url.origin !== origin || url.href !== origin + req.url)
+        throw new UserError('Invalid request target.')
+      const source = req.headers.origin
+      if (
+        (source && source !== origin) ||
+        (req.method !== 'GET' && url.pathname.startsWith('/api/') && source !== origin) ||
+        (req.headers['sec-fetch-site'] === 'cross-site' && url.pathname !== '/')
+      )
+        throw new UserError('Invalid origin.', 403)
+      if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method))
+        throw new UserError('Invalid method.', 405)
+      const request = new Request(url, {
+        method: req.method,
+        headers: req.headers,
+        ...(req.method !== 'GET' && { body: req, duplex: 'half' }),
+        signal: controller.signal,
+      })
+      const response = await route(request, url)
+      res.writeHead(response.status, {
+        ...Object.fromEntries(response.headers),
+        'cache-control': 'no-store',
+        'content-security-policy': policy,
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
+        'cross-origin-resource-policy': 'same-origin',
+      })
+      res.end(Buffer.from(await response.arrayBuffer()))
+    } catch (error) {
+      if (res.headersSent || res.destroyed) return res.destroy()
+      const known = error instanceof UserError || error instanceof MatrixError
+      const status = known ? error.status : 500
+      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(
+        JSON.stringify({
+          error: known ? error.message : 'Request failed.',
+          errcode: status === 401 ? 'M_UNKNOWN_TOKEN' : 'M_UNKNOWN',
+        }),
+      )
+    }
+  })
+  await new Promise((resolve, reject) => {
+    listener.once('error', reject)
+    listener.listen(port, '127.0.0.1', resolve)
+  })
+  origin = 'http://127.0.0.1:' + listener.address().port
+  return {
+    origin,
+    close: () =>
+      new Promise((resolve) => {
+        listener.close(resolve)
+        listener.closeAllConnections()
+      }),
+  }
+}

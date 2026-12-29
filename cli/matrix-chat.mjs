@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util'
+import { spawn } from 'node:child_process'
+import { openProfile, label, UserError } from './profile.mjs'
+import { openRoom } from './room.mjs'
+import { listen, routes } from './http.mjs'
+
+const help = `matrix-chat --anon [--room general] [--port 8787] [--data-dir PATH | --temporary] [--no-open]
+
+Starts a private SQLite room at 127.0.0.1. Press Ctrl+C to stop.
+Use --port 0 for an available port. Temporary profiles are erased on exit.`
+
+function parse() {
+  const bool = { type: 'boolean' }
+  const string = { type: 'string' }
+  let args
+  try {
+    args = parseArgs({
+      options: {
+        anon: bool,
+        oidc: string,
+        'client-id': string,
+        room: string,
+        'data-dir': string,
+        temporary: bool,
+        'no-open': bool,
+        port: string,
+        help: { type: 'boolean', short: 'h' },
+      },
+    }).values
+  } catch {
+    throw new UserError('Invalid arguments. Run matrix-chat --help.')
+  }
+  if (args.help) return
+  if (args.anon && (args.oidc !== undefined || args['client-id'] !== undefined))
+    throw new UserError('Choose only one sign-in mode.')
+  if (!args.anon) {
+    if (!args.oidc || !args['client-id'])
+      throw new UserError('Specify --anon or --oidc ISSUER --client-id ID.')
+    throw new UserError('OIDC is unavailable in this build. No server was started.')
+  }
+  if (args.temporary && args['data-dir'] !== undefined)
+    throw new UserError('Use --temporary without --data-dir.')
+  const port = args.port ?? '8787'
+  if (!/^\d{1,5}$/.test(port) || +port > 65535) throw new UserError('Invalid port.')
+  return {
+    mode: 'anon',
+    room: label(args.room ?? 'general', 'room name'),
+    port: +port,
+    dataDir: args['data-dir'],
+    temporary: !!args.temporary,
+    open: !args['no-open'],
+  }
+}
+
+function openBrowser(url) {
+  const command =
+    process.platform === 'darwin'
+      ? 'open'
+      : process.platform === 'win32'
+        ? 'explorer.exe'
+        : 'xdg-open'
+  const child = spawn(command, [url], { stdio: 'ignore', detached: true })
+  child.on('error', () => console.error('Open the room URL in your browser.'))
+  child.unref()
+}
+
+async function main() {
+  process.umask(0o077)
+  const options = parse()
+  if (!options) return console.log(help)
+  const profile = openProfile(options)
+  let local
+  try {
+    const host = await openRoom(profile, options)
+    local = await listen(options.port, routes(profile, host, options))
+    const url = local.origin + '/'
+    profile.started(url)
+    console.log('Room URL  ' + url)
+    console.log('Room      ' + host.room.name + ' (this device only)')
+    console.log('Data      ' + profile.path)
+    if (options.temporary)
+      console.log('Temporary room. Messages, accounts and keys are erased on exit.')
+    if (options.open) openBrowser(url)
+    await new Promise((resolve) => {
+      process.once('SIGINT', resolve)
+      process.once('SIGTERM', resolve)
+    })
+  } finally {
+    await local?.close()
+    profile.close()
+  }
+}
+main().catch((error) => {
+  console.error(
+    error instanceof UserError
+      ? error.message
+      : error.code === 'EADDRINUSE'
+        ? 'Port already in use. Try --port 0.'
+        : 'Unable to start matrix-chat. Check your profile, permissions and configuration.',
+  )
+  process.exitCode = 1
+})
