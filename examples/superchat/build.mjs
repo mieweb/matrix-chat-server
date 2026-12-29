@@ -57,7 +57,8 @@ export async function buildPanel({ root, target, base, title, status }) {
   )
 }
 
-if (import.meta.main) {
+// Node 24.0 and 24.1 predate import.meta.main.
+if (import.meta.main ?? process.argv[1] === import.meta.filename) {
   if (!process.argv[2]) throw new Error('Provide an output directory for the public demo')
   await buildPanel({
     root: import.meta.dirname,

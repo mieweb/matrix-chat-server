@@ -9,8 +9,13 @@ export async function request(path, { body, token, signal } = {}) {
     },
     body: JSON.stringify(body),
   })
-  if (!response.ok)
-    throw Object.assign(new Error('Session request failed'), { status: response.status })
+  if (!response.ok) {
+    // The sync watcher retries fetch's TypeError without unmounting the draft.
+    // Keep authorization failures terminal and preserve the status for callers.
+    const { status } = response
+    const Failure = status === 429 || status >= 500 ? TypeError : Error
+    throw Object.assign(new Failure('Session request failed'), { status })
+  }
   return response.json()
 }
 
