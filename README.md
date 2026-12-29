@@ -1,6 +1,6 @@
-# [![Matrix Chat Server](assets/matrix-chat-server.webp)](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@8f2e666a6bd36e8eed28b67adc2f4f7ec41b2c41/walkthrough/matrix-chat-server.mp4)
+# [![Matrix Chat Server](assets/matrix-chat-server.webp)](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@0bf59db638f356533a13aea0ef10a1cff9644649/walkthrough/matrix-chat-server.mp4)
 
-**[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · **[Watch the 84-second demo](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@8f2e666a6bd36e8eed28b67adc2f4f7ec41b2c41/walkthrough/matrix-chat-server.mp4)** · [Embed chat in your app](#run-the-fastify-example)
+**[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · **[Watch the 84-second demo](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@0bf59db638f356533a13aea0ef10a1cff9644649/walkthrough/matrix-chat-server.mp4)** · [Embed chat in your app](#run-the-fastify-example)
 
 Add chat to your TypeScript or JavaScript app. Keep rooms on your own server or use Matrix federation to share selected rooms with other servers.
 
@@ -8,13 +8,14 @@ Add chat to your TypeScript or JavaScript app. Keep rooms on your own server or 
 
 **In your browser**, [open the sandbox](https://superchat-lab.os.mieweb.org/matrix/) as Sam. Click **Edited** to see what Sam originally agreed to. [Try an edit across three servers](#what-did-sam-say-yes-to) without signing in. Use fictional messages only.
 
-**On two computers**, start with [the launcher source](https://github.com/mieweb/matrix-chat-server/tree/50cc7761085c72b6518f773ac447f952b7a7a8dd). [Build the private `mxchat` package](https://github.com/mieweb/matrix-chat-server/blob/50cc7761085c72b6518f773ac447f952b7a7a8dd/docs/launcher.md) once with Node.js 24 or later. Copy the `.tgz` file to both computers on the same private IPv4 network. Run these commands in the folder containing the file. The [video](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@8f2e666a6bd36e8eed28b67adc2f4f7ec41b2c41/walkthrough/matrix-chat-server.mp4#t=30) shows this step at 0:30.
+**On two computers**, Alice and Bob each run one command on the same private network. [Watch from 0:30](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@0bf59db638f356533a13aea0ef10a1cff9644649/walkthrough/matrix-chat-server.mp4#t=30).
+
+> **Preview** · Until `mxchat` is published on npm, [install it locally](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher.md#take-the-room-offline) on each computer first. Run the commands below from the install directory.
 
 1. **Alice starts the room** on her computer.
 
    ```sh
-   npx --offline --yes --package=./mxchat-0.1.0-alpha.0.tgz \
-     mxchat invite --anon --room design
+   npx mxchat invite --anon --room design
    ```
 
    Alice chooses a name in SuperChat. If prompted, she enters her terminal code under **Room members → Connect terminal**. She keeps the server running and **privately sends Bob the printed `mxchat://join#…` invitation**. It expires in five minutes.
@@ -22,8 +23,7 @@ Add chat to your TypeScript or JavaScript app. Keep rooms on your own server or 
 2. **Bob joins** from his computer.
 
    ```sh
-   npx --offline --yes --package=./mxchat-0.1.0-alpha.0.tgz \
-     mxchat join --anon
+   npx mxchat join --anon
    ```
 
    Bob chooses a name, connects his own terminal if prompted and pastes Alice’s invitation at the prompt. He checks the room and address, types `send`, then types `allow` only if he trusts Alice to introduce his server to current and future members of this room.
@@ -32,7 +32,7 @@ Add chat to your TypeScript or JavaScript app. Keep rooms on your own server or 
 
 Alice asks “Coffee after standup?” Bob replies “Yes!” Alice edits the question to “Coffee at 6 a.m.?” Bob can open **Edited** and choose **Reconfirm**. Alice sees his confirmation on her computer.
 
-[Invite a third person or join another room](https://github.com/mieweb/matrix-chat-server/blob/50cc7761085c72b6518f773ac447f952b7a7a8dd/docs/launcher-pairing.md#add-a-third-person-and-a-second-room) · [Use the installed command](https://github.com/mieweb/matrix-chat-server/blob/50cc7761085c72b6518f773ac447f952b7a7a8dd/docs/launcher.md#take-the-room-offline) · [See the Fastify integration](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@8f2e666a6bd36e8eed28b67adc2f4f7ec41b2c41/walkthrough/matrix-chat-server.mp4#t=66)
+[Invite a third person or join another room](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher-pairing.md#add-a-third-person-and-a-second-room) · [See the Fastify integration](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@0bf59db638f356533a13aea0ef10a1cff9644649/walkthrough/matrix-chat-server.mp4#t=66)
 
 ## What is Matrix Chat Server?
 
