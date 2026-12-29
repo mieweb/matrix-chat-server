@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline/promises'
 import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -45,7 +46,7 @@ export function terminal(profile, host, options) {
     challenge = undefined
     remember(host.copySession(credential))
   }
-  async function command({ action, name, room, message, id }) {
+  async function command({ action, name, room, message, id, input }) {
     if (action === 'join') {
       if (!name) {
         challenge = { code: randomBytes(6).toString('hex'), until: Date.now() + 120000 }
@@ -65,6 +66,17 @@ export function terminal(profile, host, options) {
       throw new UserError('Run matrix-chat join first.')
     }
     const session = await host.session({}, credential)
+    if (peerCommands.has(action)) {
+      if (!options.pairing) throw new UserError('Enable --peer-only or --lan first.')
+      const actor = session.people.find((p) => p.id === session.user_id)
+      const result = await options.pairing.command(action, {
+        userId: actor.id,
+        name: actor.name,
+        code: input,
+        fingerprint: input,
+      })
+      return JSON.stringify(result, null, 2)
+    }
     if (action === 'rooms') return session.rooms.map((r) => '#' + r.name + '  ' + r.id).join('\n')
     const target = room ? session.rooms.find((r) => r.id === room || r.name === room) : session.room
     if (!target) throw new UserError('Choose a room you have joined.')
@@ -125,6 +137,41 @@ export function terminal(profile, host, options) {
   return { command, attach }
 }
 
+const peerCommands = new Set([
+  'pair',
+  'connect',
+  'accept',
+  'approve',
+  'decline',
+  'status',
+  'retry',
+  'pause',
+  'resume',
+  'remove',
+  'disconnect',
+])
+async function paste(action) {
+  const prompt =
+    action === 'approve'
+      ? 'Paste the matching fingerprint you compared on both devices: '
+      : 'Paste pairing code: '
+  const lines = createInterface({
+    input: process.stdin,
+    output: process.stderr,
+    terminal: !!process.stdin.isTTY,
+  })
+  try {
+    if (process.stdin.isTTY) process.stderr.write(prompt)
+    for await (const line of lines) {
+      if (line.length > 16384) break
+      return line.trim()
+    }
+    throw new UserError('Missing or invalid pairing input.')
+  } finally {
+    lines.close()
+  }
+}
+
 export async function runCommand(action, args) {
   let parsed
   try {
@@ -138,6 +185,10 @@ export async function runCommand(action, args) {
     throw new UserError('Invalid command options.')
   }
   const { values, positionals } = parsed
+  const needsInput = ['connect', 'accept', 'approve'].includes(action)
+  if (needsInput && positionals.length)
+    throw new UserError('Paste at the prompt to keep codes out of shell history.')
+  const input = needsInput ? await paste(action) : undefined
   let running
   try {
     running = JSON.parse(readFileSync(join(directory(values['data-dir']), 'running.json'), 'utf8'))
@@ -156,6 +207,7 @@ export async function runCommand(action, args) {
     },
     body: JSON.stringify({
       action,
+      input,
       room: values.room,
       name: values.name,
       message: positionals.join(' '),

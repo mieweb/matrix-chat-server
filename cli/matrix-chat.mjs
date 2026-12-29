@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createPairing } from './pair.mjs'
 import { networkOptions, credentials } from './network.mjs'
 import { runCommand, terminal } from './terminal.mjs'
 import { parseArgs } from 'node:util'
@@ -13,6 +14,8 @@ Starts a private SQLite room at 127.0.0.1. Press Ctrl+C to stop.
 Use --port 0 for an available port. Temporary profiles are erased on exit.
 Add --lan [--address IP] [--lan-port 8788] [--tls-cert FILE --tls-key FILE] to invite guests.
 In another terminal use matrix-chat join [--name NAME], rooms, who, talk "text", share or revoke ID.
+Use --peer-only instead of --lan for a private browser and a TLS peer listener.
+Pairing commands: pair, connect, accept, approve, decline, status, retry, pause, resume, remove, disconnect.
 Provide the same --data-dir PATH for a custom or temporary profile.`
 
 function parse() {
@@ -24,6 +27,7 @@ function parse() {
       options: {
         anon: bool,
         lan: bool,
+        'peer-only': bool,
         address: string,
         'lan-port': string,
         'tls-cert': string,
@@ -91,10 +95,21 @@ async function main() {
       const n = options.network
       const { tls, fingerprint, certFile } = credentials(profile.path, n)
       remote = await listen(n.port, routes(profile, host, options, true), n.address, tls)
-      options.guestOrigin = remote.origin
-      console.log('LAN URL   ' + remote.origin + '/')
+      if (!n.peerOnly) options.guestOrigin = remote.origin
+      options.pairing = await createPairing({
+        ...profile,
+        endpoint: remote.origin,
+        tlsCert: tls.cert,
+        makeServer: host.makeServer,
+        onRoom: host.onRoom,
+      })
+      console.log((n.peerOnly ? 'Peer URL  ' : 'LAN URL   ') + remote.origin + '/')
       console.log('TLS       ' + n.name + ' · SHA-256 ' + fingerprint)
-      console.log('Verify    ' + certFile + ' before sharing')
+      console.log(
+        n.peerOnly
+          ? 'Matrix federation only. Open the local room URL below.'
+          : 'Verify    ' + certFile + ' before sharing',
+      )
     }
     local = await listen(options.port, routes(profile, host, options))
     const url = local.origin + '/'
@@ -116,6 +131,7 @@ async function main() {
   } finally {
     await remote?.close()
     await local?.close()
+    await options.pairing?.close()
     profile.close()
   }
 }

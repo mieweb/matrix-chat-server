@@ -32,11 +32,11 @@ function Brand() {
   )
 }
 
-function Scope({ info }) {
+function Scope({ info, shared }) {
   return (
     <div className="scope">
-      {info.lan ? <Globe size={15} /> : <Monitor size={15} />}
-      {info.lan ? 'Local network' : 'This device only'}
+      {shared || info.lan ? <Globe size={15} /> : <Monitor size={15} />}
+      {shared ? 'Paired room' : info.lan ? 'Local network' : 'This device only'}
       {info.temporary && ' · Temporary'}
     </div>
   )
@@ -277,7 +277,7 @@ function Chat({ session, info, signOut }) {
     <main className="demo private-chat">
       <header>
         <Brand />
-        <Scope info={info} />
+        <Scope info={info} shared={room.shared} />
         {session.rooms.length > 1 && (
           <select
             aria-label="Room"
@@ -312,6 +312,7 @@ function Chat({ session, info, signOut }) {
         <Conversation
           key={room.id}
           compact
+          connectedLabel={room.shared ? 'Local server connected' : undefined}
           room={{ id: room.id, title: '#' + room.name }}
           connect={connect}
           people={people}
