@@ -1,10 +1,18 @@
 // Keep the embedded library independent. Only this explicit private build
 // packages a browser, CLI and compiled server together.
 import { execFileSync } from 'node:child_process'
-import { cpSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { sourceRevision } from '../cli/help.mjs'
+import { sourceRevision, sourceUrl } from '../cli/help.mjs'
 
 const { version, engines, devDependencies } = JSON.parse(readFileSync('package.json'))
 const stage = mkdtempSync(join(tmpdir(), 'matrix-chat-pack-'))
@@ -21,7 +29,14 @@ try {
     bundledDependencies: ['openid-client'],
     bin: { 'matrix-chat': 'cli/matrix-chat.mjs' },
   }
-  for (const path of globSync('docs/*.md')) cpSync(path, join(stage, path))
+  // Sibling guides stay available offline. Only links out of docs/ need
+  // the source checkout. Builds from a source archive lack Git metadata.
+  mkdirSync(join(stage, 'docs'))
+  const source = sourceUrl('', manifest.gitHead)
+  for (const path of globSync('docs/*.md')) {
+    const markdown = readFileSync(path, 'utf8').replaceAll('](../', '](' + source)
+    writeFileSync(join(stage, path), markdown)
+  }
   writeFileSync(join(stage, 'package.json'), JSON.stringify(manifest, null, 2))
   // The CLI must install without registry access. Stage the locked OIDC
   // dependency and its runtime dependencies, including their license files.

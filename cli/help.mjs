@@ -17,6 +17,10 @@ export function sourceRevision() {
   if (/^[a-f0-9]{40}$/.test(revision)) return revision
 }
 
+export function sourceUrl(path, revision = 'main') {
+  return `https://github.com/mieweb/matrix-chat-server/blob/${revision}/${path}`
+}
+
 function link(title, url) {
   if (!process.stdout.isTTY || process.env.TERM === 'dumb' || process.env.NO_COLOR)
     return title + '\n' + url
@@ -34,11 +38,5 @@ export function showHelp(topic) {
   const { gitHead } = JSON.parse(readFileSync(new URL('package.json', root)))
   const revision = gitHead ?? sourceRevision()
   console.log('\n' + link('Open the installed Markdown guide', guide.href))
-  if (revision)
-    console.log(
-      link(
-        'Read on GitHub',
-        `https://github.com/mieweb/matrix-chat-server/blob/${revision}/${guidePath}`,
-      ),
-    )
+  if (revision) console.log(link('Read on GitHub', sourceUrl(guidePath, revision)))
 }

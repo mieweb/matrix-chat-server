@@ -7,7 +7,6 @@ import { binary, folder } from './launcher.mjs'
 
 const root = new URL('../', pathToFileURL(realpathSync(binary)))
 const guide = new URL('docs/launcher-pairing.md', root)
-const original = readFileSync(new URL('../docs/launcher-pairing.md', import.meta.url), 'utf8')
 
 function run(t, flags, status = 0) {
   const cwd = folder(t)
@@ -43,15 +42,30 @@ test('short help comes from the manual and links to the installed guide', (t) =>
     assert.equal(run(t, flags).stdout, stdout)
 })
 
-test('federation help prints the exact guide offline and includes its local references', (t) => {
-  assert.equal(readFileSync(guide, 'utf8'), original)
+test('federation help prints the installed guide verbatim offline', (t) => {
+  const installed = readFileSync(guide, 'utf8')
   for (const flags of [
     ['--help', 'federation'],
     ['help', 'federation'],
   ])
-    assert.equal(run(t, flags).stdout, original)
-  for (const [, target] of original.matchAll(/\]\(([^)]+\.md)(?:#[^)]+)?\)/g))
-    assert.ok(existsSync(new URL(target, guide)), target)
+    assert.equal(run(t, flags).stdout, installed)
+})
+
+test('local guide links resolve and checkout-only links use the packaged revision', () => {
+  const source = new URL('../docs/', import.meta.url)
+  const { gitHead } = JSON.parse(readFileSync(new URL('package.json', root)))
+  const base = `https://github.com/mieweb/matrix-chat-server/blob/${gitHead ?? 'main'}/`
+  for (const name of readdirSync(source).filter((file) => file.endsWith('.md'))) {
+    const file = new URL('docs/' + name, root)
+    const markdown = readFileSync(file, 'utf8')
+    for (const [, target] of markdown.matchAll(/\]\(([^)]+)\)/g)) {
+      const url = new URL(target, file)
+      if (url.protocol === 'file:') assert.ok(existsSync(url), name + ' → ' + target)
+    }
+    // Reversing the GitHub prefix must recover every original link, including fragments.
+    const original = readFileSync(new URL(name, source), 'utf8')
+    assert.equal(markdown.replaceAll('](' + base, '](../'), original, name)
+  }
 })
 
 test('unknown help topics exit without starting a room', (t) => {
