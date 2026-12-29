@@ -99,7 +99,8 @@ export function sessions<S>(
       (identity.isDeviceActive && !(await identity.isDeviceActive(device.id, hash)))
     )
       return
-    return device
+    // An asynchronous host check can outlive the token it validated.
+    if (device.expires > Date.now()) return device
   }
   async function activeUntil(user: string, deviceId: string) {
     if (!indexDevices || !/^[a-f0-9]{32}$/.test(deviceId)) return

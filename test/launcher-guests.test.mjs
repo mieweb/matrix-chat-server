@@ -7,18 +7,30 @@ import { join } from 'node:path'
 import { invitations } from '../cli/terminal.mjs'
 import { binary, folder, start } from './launcher.mjs'
 
-test('one-use invitations expire and can be revoked independently', () => {
+test('one-use invitations expire and can be revoked independently', async () => {
+  const joinRoom = () => 'joined'
   let now = 0
   const invites = invitations(() => now)
   const first = invites.issue()
   const other = invites.issue()
   invites.revoke(first.id)
-  assert.throws(() => invites.consume(first.code), /revoked/)
-  invites.consume(other.code)
-  assert.throws(() => invites.consume(other.code), /already used/)
+  await assert.rejects(invites.redeem(first.code, joinRoom), /revoked/)
+  const setup = Promise.withResolvers()
+  const pending = invites.redeem(other.code, () => setup.promise)
+  await assert.rejects(invites.redeem(other.code, joinRoom), /already used/)
+  setup.reject(new Error('Room setup interrupted'))
+  await assert.rejects(pending, /interrupted/)
+  assert.equal(await invites.redeem(other.code, joinRoom), 'joined')
+  await assert.rejects(invites.redeem(other.code, joinRoom), /already used/)
   const last = invites.issue()
   now += 300000
-  assert.throws(() => invites.consume(last.code), /expired/)
+  await assert.rejects(invites.redeem(last.code, joinRoom), /expired/)
+  const cancelled = invites.issue()
+  await assert.rejects(
+    invites.redeem(cancelled.code, () => invites.revoke(cancelled.id)),
+    /revoked/,
+  )
+  assert.throws(() => invites.check(cancelled.code), /revoked/)
 })
 
 test('only local owner can grant an invited browser access, scoped to one room and origin', async (t) => {

@@ -162,13 +162,17 @@ export async function openRoom(profile, options) {
   async function session(body, credential, guest = false, principal) {
     if ((!guest && body.invite) || (body.login && (!principal || credential))) throw denied()
     if (options.mode === 'oidc' && !credential && !principal) throw denied()
+    const setup = () => establishSession(body, credential, guest, principal)
+    if (guest && (!credential || body.invite))
+      return invites.redeem(principal ? principal.invite : body.invite, setup)
+    return setup()
+  }
+  async function establishSession(body, credential, guest, principal) {
     let id
     if (credential) {
       id = lookup(credential, guest).account
-      if (guest && body.invite) invites.consume(body.invite)
     } else {
       const name = label(principal?.name ?? body.name, 'display name')
-      if (guest) invites.consume(principal ? principal.invite : body.invite)
       id = principal?.id ?? 'u' + randomBytes(16).toString('hex')
       db.prepare(
         'INSERT INTO participants VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name',

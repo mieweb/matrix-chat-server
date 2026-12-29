@@ -143,3 +143,15 @@ test('indexed federation lookups honor host revocation of one device', async () 
   assert.equal(await auth.activeUntil(a.user_id, a.device_id), undefined)
   assert.ok((await auth.activeUntil(b.user_id, b.device_id)) > Date.now())
 })
+
+test('a Matrix token can expire during an asynchronous device check', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 123456789 })
+  const { serverName, identity, storage } = options()
+  const auth = sessions(serverName, identity, storage, true)
+  const session = await auth.exchange('sam')
+  identity.isDeviceActive = async () => {
+    t.mock.timers.tick(session.expires_in_ms)
+    return true
+  }
+  assert.equal(await auth.activeUntil(session.user_id, session.device_id), undefined)
+})
