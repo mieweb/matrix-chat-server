@@ -155,8 +155,13 @@ test(
     // stops reads. On return the new device credential still owns its reply.
     await send(guest, 'Back after restart')
     await expect(host.getByRole('article').last()).toContainText('Back after restart')
+    // Probe through Chromium so the same certificate pin applies before,
+    // during and after the outage. A cached response cannot prove liveness.
+    const reachable = () =>
+      guest.evaluate(async () => (await fetch('/api/info', { cache: 'no-store' })).ok)
+    assert.equal(await reachable(), true)
     await site.stop()
-    await assert.rejects(guest.request.get(guestOrigin + '/api/info', { timeout: 3000 }))
+    await assert.rejects(reachable(), /Failed to fetch/)
     await start(
       t,
       ...flags,
@@ -166,6 +171,7 @@ test(
       '--lan-port',
       new URL(guestOrigin).port,
     )
+    assert.equal(await reachable(), true)
     await guest.reload()
     await connected(guest)
     await expect(guest.getByRole('article').last()).toContainText('Back after restart')
