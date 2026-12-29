@@ -115,7 +115,7 @@ Before upgrading, [pin the address of each private peer](docs/network-policy.md)
 
 ## Run a standalone SuperChat room
 
-[Build the private launcher](docs/launcher.md) and run `npm run chat -- --anon` for a loopback-only SQLite room with the SuperChat web component. Use `--temporary` for a disposable session. The launcher has a separate offline installer.
+[Build the private launcher](docs/launcher.md) and run `npm run chat -- --anon` for a loopback-only SQLite room with the SuperChat web component. Use `--temporary` for a disposable session. The launcher has a separate offline installer. Run `matrix-chat --help federation` to read [how two installations verify each other and who can read their messages](docs/launcher-pairing.md).
 
 ## Run the Fastify example
 
