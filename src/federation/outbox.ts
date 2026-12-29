@@ -55,16 +55,18 @@ export async function retireRoomDeliveries(
   storage: Storage,
   origin: string,
   retired: ReadonlyMap<string, ReadonlySet<string>>,
+  revoked: ReadonlySet<string>,
 ) {
   const store = roomStore(origin, storage)
-  if ((await store.pending()).some((tx) => retired.get(tx.pdu.room_id)?.has(tx.destination))) {
+  const obsolete = (roomId: string, destination: string) =>
+    revoked.has(destination) || retired.get(roomId)?.has(destination)
+  if ((await store.pending()).some((tx) => obsolete(tx.pdu.room_id, tx.destination))) {
     await store.update(async ({ rooms }) => {
       let changed = false
       for (const { id, graph } of rooms) {
-        const peers = retired.get(id)
-        if (!graph || !peers) continue
+        if (!graph || (!revoked.size && !retired.has(id))) continue
         const before = graph.pending.length
-        graph.pending = graph.pending.filter((tx) => !peers.has(tx.destination))
+        graph.pending = graph.pending.filter((tx) => !obsolete(id, tx.destination))
         if (before !== graph.pending.length) changed = true
       }
       return changed
@@ -74,6 +76,7 @@ export async function retireRoomDeliveries(
   await update((queue) => {
     const before = queue.pending.length
     queue.pending = queue.pending.filter(({ body, destination }) => {
+      if (revoked.has(destination)) return false
       const pdus = body.pdus
       return (
         !Array.isArray(pdus) || pdus.length !== 1 || !retired.get(pdus[0].room_id)?.has(destination)

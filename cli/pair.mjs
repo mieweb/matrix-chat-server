@@ -358,10 +358,18 @@ export async function createPairing({
     })
   }
 
-  async function installRoster(link, actors) {
-    const known = link.contacts ?? []
-    if (isDeepStrictEqual(known, actors)) return link
-    const next = { ...link, contacts: actors }
+  async function installRoster(link, actors, room) {
+    // The signed room state can retire a contact even during an owner
+    // outage. A late directory response cannot undo that removal.
+    const contacts = room
+      ? actors.map((actor) =>
+          !actor.retired && membership(room, actor.userId) === 'leave'
+            ? retiredActor(actor)
+            : actor,
+        )
+      : actors
+    if (isDeepStrictEqual(link.contacts ?? [], contacts)) return link
+    const next = { ...link, contacts }
     await replace(link, next)
     return next
   }
@@ -391,11 +399,7 @@ export async function createPairing({
             return
           }
           if (actors) {
-            // A kick may have arrived while this signed roster was in flight.
-            const current = actors.map((actor) =>
-              membership(room, actor.userId) === 'leave' ? retiredActor(actor) : actor,
-            )
-            scheduleRefresh(await installRoster(link, current))
+            scheduleRefresh(await installRoster(link, actors, room))
             return
           }
         } catch {
@@ -410,8 +414,13 @@ export async function createPairing({
 
   async function synchronize(link, force) {
     const { role, roomId, local, remote } = link
-    if (!scope(link).online(remote.serverName) || link.removed) return
+    if (link.removed) return
+    const online = scope(link).online(remote.serverName)
+    if (!online && !link.contacts?.length) return
     let room = await storage.readRoom(roomId)
+    if (link.joined && room && link.contacts?.length)
+      link = await installRoster(link, link.contacts, room)
+    if (!online) return
     const stateOf = (actor) => room && membership(room, actor.userId)
     if (!link.joined) {
       const members = scope(link).server.federation.rooms.membership
@@ -455,7 +464,7 @@ export async function createPairing({
     if (link.introductions && role === 'guest') pollRoster(link, force)
   }
 
-  async function retireIntroductions() {
+  async function retireDeliveries() {
     const retired = new Map()
     for (const [id, room] of network.rooms) {
       // Keep direct routes for the owner's kick and any in-flight events.
@@ -471,7 +480,11 @@ export async function createPairing({
       for (const name of keep) ended.delete(name)
       if (ended.size) retired.set(id, ended)
     }
-    if (retired.size) await retireRoomDeliveries(storage, serverName, retired)
+    // A permanent disconnect covers every room, including legacy pairings
+    // that no longer have a link row. A pause must keep all their deliveries.
+    const revoked = store.revokedServers()
+    if (retired.size || revoked.size)
+      await retireRoomDeliveries(storage, serverName, retired, revoked)
   }
 
   async function deliver(force = false) {
@@ -486,7 +499,7 @@ export async function createPairing({
     }
     // A failure at one destination must never prevent other queues draining.
     const pending = await network.server.federation.pending()
-    if (pending) await retireIntroductions()
+    if (pending) await retireDeliveries()
     await Promise.all(
       [...network.routes.keys()].filter(network.online).map(async (destination) => {
         try {
@@ -582,6 +595,7 @@ export async function createPairing({
         cancelRefreshes(name)
         store.revoke(name)
         network = await build(links)
+        await retireDeliveries()
         break
       }
       case 'pause':

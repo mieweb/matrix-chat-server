@@ -10,7 +10,7 @@ import { listen } from '../cli/http.mjs'
 import { credentials } from '../cli/network.mjs'
 import { pairingCodes } from '../cli/peer-code.mjs'
 import { isRoster, readRoster, serveRoster } from '../cli/roster.mjs'
-import { authorization, serverKeys, signature } from '../dist/federation/signing.js'
+import { authorization, publicKey, serverKeys, signature } from '../dist/federation/signing.js'
 import { serverKeyPath } from '../dist/federation/transport.js'
 import { folder } from './launcher.mjs'
 
@@ -115,6 +115,37 @@ test('unauthenticated, stale, replayed, and noncanonical requests disclose no ro
     assert.equal(denied.status, 404)
     assert.equal(await denied.text(), '')
   }
+})
+
+test('only authorized requests consume the authenticated origin’s replay budget', async (t) => {
+  const { host, owner, guest } = await setup(t)
+  const other = { serverName: 'second.localhost', signer: newSigner() }
+  const actors = new Map(
+    [guest, other].map(({ serverName, signer }) => [
+      serverName,
+      { serverName, key: publicKey(signer) },
+    ]),
+  )
+  host.lookup = (name) => actors.get(name)
+  const uri =
+    '/_mxchat/v1/roster/' +
+    encodeURIComponent(roomId) +
+    '?nonce=' +
+    randomBytes(24).toString('base64url') +
+    '&ts=' +
+    Date.now()
+  const ask = async ({ serverName: origin, signer }) => {
+    const auth = authorization({ origin, destination: host.serverName, method: 'GET', uri }, signer)
+    const request = new Request(owner.endpoint + uri, { headers: { authorization: auth } })
+    return (await serveRoster(request, host)).status
+  }
+  host.roster = async () => undefined
+  assert.equal(await ask(guest), 404)
+  host.roster = async () => []
+  assert.equal(await ask(guest), 200)
+  assert.equal(await ask(guest), 404)
+  assert.equal(await ask(other), 200)
+  assert.equal(await ask(other), 404)
 })
 
 test('even a signed response cannot substitute a prior challenge, a different room, or conflicting pins', async (t) => {
@@ -312,4 +343,17 @@ test('automatic roster retries back off and a late list cannot reopen a kicked g
   } finally {
     release.resolve()
   }
+})
+
+test('a verified leave retires an introduction without another owner response', async (t) => {
+  const { owner, other, room, links, pairing, sent } = await joinedRooms(t, 1)
+  await pairing.command('pause', { peer: owner.serverName })
+  room.events.push({
+    type: 'm.room.member',
+    state_key: other.userId,
+    content: { membership: 'leave' },
+  })
+  await pairing.command('retry')
+  assert.deepEqual(links.load()[0].contacts, [retired(other)])
+  assert.ok(!sent.includes(other.serverName))
 })

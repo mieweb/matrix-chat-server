@@ -29,14 +29,16 @@ function checkRoom(roomId, owner) {
 
 // Retain only authenticated challenges during their acceptance window. The
 // signature also binds the exact encoded path, including the clock and nonce.
-function consume(signer, nonce, timestamp) {
+function consume(signer, origin, nonce, timestamp) {
   const now = Date.now()
   check(Math.abs(timestamp - now) <= skew)
-  const seen = recent.get(signer.privateKey) ?? new Map()
+  const origins = recent.get(signer.privateKey) ?? new Map()
+  const seen = origins.get(origin) ?? new Map()
   for (const [id, until] of seen) if (until < now) seen.delete(id)
   check(!seen.has(nonce) && seen.size < 4096)
   seen.set(nonce, timestamp + skew)
-  recent.set(signer.privateKey, seen)
+  origins.set(origin, seen)
+  recent.set(signer.privateKey, origins)
 }
 
 // One server can vouch for several people. A signing key or listener cannot
@@ -145,9 +147,10 @@ export async function serveRoster(request, { serverName, signer, lookup, roster 
       },
     )
     check(recipient !== serverName)
-    consume(signer, nonce, timestamp)
     const actors = await roster(roomId, recipient)
     checkActors(actors, { serverName, key: publicKey(signer), endpoint: url.origin }, requester)
+    // Only an authorized member can spend its own replay budget.
+    consume(signer, recipient, nonce, timestamp)
     const body = { version: protocol, roomId, recipient, nonce, actors }
     const response = JSON.stringify({ body, signature: signature(body, signer) })
     check(Buffer.byteLength(response) <= 65536)

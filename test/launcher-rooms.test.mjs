@@ -211,6 +211,24 @@ test(
       await eventually(() => bob.contents(ops), ['Schedule', 'Handoff'])
       await bob.cli('talk', '--room', 'Travel', 'Passports')
       await eventually(() => carol.contents(travel), ['Tickets', 'Passports'])
+
+      // Leave one failed transaction in the FIFO, plus one staged send
+      // for each destination. Only the permanent revocation frees capacity.
+      await alice.cli('pause', '--peer', bob.server)
+      await bob.cli('talk', '--room', ops, 'Queued')
+      assert.equal(JSON.parse(await bob.cli('retry')).pending, 1)
+      await bob.cli('pause', '--peer', alice.server)
+      await bob.cli('pause', '--peer', carol.server)
+      await bob.cli('talk', '--room', ops, 'Staged')
+      await bob.cli('talk', '--room', travel, 'Gate')
+      assert.equal(JSON.parse(await bob.cli('status')).pending, 3)
+      await bob.cli('disconnect', '--peer', alice.server)
+      assert.equal(JSON.parse(await bob.cli('status')).pending, 1)
+      await bob.restart()
+      assert.deepEqual(await bob.contents(ops), ['Schedule', 'Handoff', 'Queued', 'Staged'])
+      await bob.cli('resume', '--peer', carol.server)
+      await eventually(() => carol.contents(travel), ['Tickets', 'Passports', 'Gate'])
+      assert.equal(JSON.parse(await bob.cli('retry')).pending, 0)
     } finally {
       await Promise.all([alice.stop(), bob.stop(), carol.stop()])
     }

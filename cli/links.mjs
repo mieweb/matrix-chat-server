@@ -76,6 +76,13 @@ export function records(db) {
         throw new UserError('This pairing offer was already used')
     },
     paused: (name) => !!db.prepare('SELECT 1 FROM launcher_paused WHERE server=?').get(name),
+    revokedServers: () =>
+      new Set(
+        db
+          .prepare('SELECT server FROM launcher_revoked')
+          .all()
+          .map((row) => row.server),
+      ),
     revoked: (name) => !!db.prepare('SELECT 1 FROM launcher_revoked WHERE server=?').get(name),
     revoke: (name) => db.prepare('INSERT OR IGNORE INTO launcher_revoked VALUES (?)').run(name),
   }
