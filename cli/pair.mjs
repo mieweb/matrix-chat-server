@@ -427,10 +427,11 @@ export async function createPairing({
       if (role === 'host' && !['invite', 'join'].includes(stateOf(remote))) {
         // A failed key check cannot have delivered an invite. Once a signed
         // PUT is dispatched, a lost reply may hide a durable countersignature.
-        await members.invite(roomId, local.userId, remote.userId, () => {
-          if (link.inviting) return
-          requirePair(link.expires > Date.now())
-          update(link, { inviting: true })
+        const earlierAttempt = link.inviting
+        await members.invite(roomId, local.userId, remote.userId, (inviting) => {
+          if (earlierAttempt) return
+          if (inviting) requirePair(link.expires > Date.now())
+          update(link, { inviting })
         })
         update(link, { trusted: true, inviting: false })
         return
