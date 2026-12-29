@@ -1,6 +1,7 @@
 import { invitations } from './terminal.mjs'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
-import { createMatrixServer, localUserId } from '../dist/index.js'
+import { createMatrixServer, localUserId, MatrixError } from '../dist/index.js'
 import { digest, secret, label, UserError } from './profile.mjs'
 
 const system = 'room-service'
@@ -18,8 +19,16 @@ export async function openRoom(profile, options) {
     isActive: (id) => id === system || !!account.get(id),
     isDeviceActive: (id, hash) => id === system || device(hash)?.account === id,
   }
-  const makeServer = (federation) =>
-    createMatrixServer({ serverName, storage, identity, federation })
+  const writer = new AsyncLocalStorage()
+  function makeServer(federation, policy = identity) {
+    const server = createMatrixServer({ serverName, storage, identity: policy, federation })
+    const { handle } = server
+    server.handle = (request) => {
+      const token = request.method === 'PUT' && bearer(request)
+      return token ? writer.run(digest(token), () => handle(request)) : handle(request)
+    }
+    return server
+  }
   const local = makeServer(false)
   const active = () => options.pairing?.server ?? local
   db.exec(`CREATE TABLE IF NOT EXISTS shared_rooms (
@@ -81,14 +90,10 @@ export async function openRoom(profile, options) {
 
   // Guests may only see the invited room even if the same external identity
   // has a local account with additional memberships.
-  const guestServer = createMatrixServer({
-    serverName,
-    storage,
-    identity: {
-      ...identity,
-      authorize: (_id, { path }) =>
-        path[0] === 'sync' || (path[0] === 'rooms' && path[1] === room.id),
-    },
+  const guestServer = makeServer(false, {
+    ...identity,
+    authorize: (_id, { path }) =>
+      path[0] === 'sync' || (path[0] === 'rooms' && path[1] === room.id),
   })
   async function people(token, roomId, guest = false) {
     if (guest && roomId !== room.id) throw denied()
@@ -127,6 +132,18 @@ export async function openRoom(profile, options) {
     const now = Date.now()
     return deviceQuery.get(hash, now, now)
   }
+  // A client PUT can lose its device while the event journal is prepared.
+  // Check inside the head update itself. A pending head is already committed,
+  // so its recovery must succeed even if the original writer has logged out.
+  db.function('mxchat_check_writer', () => {
+    const hash = writer.getStore()
+    if (hash && !device(hash))
+      throw new MatrixError(401, 'M_UNKNOWN_TOKEN', 'Invalid or expired access token')
+  })
+  db.exec(`CREATE TEMP TRIGGER IF NOT EXISTS mxchat_check_writer
+    BEFORE UPDATE ON matrix_state
+    WHEN OLD.id GLOB '*/rooms' AND json_type(OLD.data, '$.pending') IS NULL
+    BEGIN SELECT mxchat_check_writer(); END`)
   function access(request, guest = false) {
     const token = bearer(request)
     if (!token || device(digest(token))?.room !== (guest ? room.id : null)) throw denied()
@@ -174,9 +191,15 @@ export async function openRoom(profile, options) {
     db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run(hash, digest(credential), expires)
     try {
       const path = 'rooms/' + encodeURIComponent(room.id)
-      const members = await people(await getAdmin(), room.id)
-      if (!members.some((p) => p.id === auth.user_id)) {
-        await ownerRequest(path + '/invite', { user_id: auth.user_id })
+      const joined = async () =>
+        (await people(await getAdmin(), room.id)).some((p) => p.id === auth.user_id)
+      if (!(await joined())) {
+        try {
+          await ownerRequest(path + '/invite', { user_id: auth.user_id })
+        } catch (error) {
+          // Another sign-in for this account may have joined since the first read.
+          if (error.status !== 403 || !(await joined())) throw error
+        }
         await matrix(auth.access_token, 'POST', path + '/join', {})
       }
       const rooms = guest ? [room] : await visibleRooms(auth.access_token, auth.user_id)

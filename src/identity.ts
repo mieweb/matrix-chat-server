@@ -7,7 +7,7 @@ export interface Identity<Session> {
   /** Called only by the host's authenticated session exchange. */
   authenticate(session: Session): Result<{ id: string } | null>
   isActive(id: string): Result<boolean>
-  /** Check the host session on bearer resolution, including the pre-commit check.
+  /** Check the host session on bearer resolution, pre-commit and federated device lookup.
    * The token digest is lowercase SHA-256 hex. Raw credentials stay private. */
   isDeviceActive?(id: string, tokenDigest: string): Result<boolean>
   /** Optional bridge to a short-lived, single-use host login ticket. */
@@ -38,7 +38,8 @@ export function sessions<S>(
   indexDevices = false,
 ) {
   const digest = (token: string) => createHash('sha256').update(token).digest('hex')
-  const key = (hash: string) => serverName + '/session/' + hash
+  const sessionPrefix = serverName + '/session/'
+  const key = (hash: string) => sessionPrefix + hash
   const address = (deviceId: string) => serverName + '/federation/device/' + deviceId
   const accountKey = (id: string) => serverName + '/account/' + localUserId(id, serverName)
   async function generation(id: string) {
@@ -88,13 +89,14 @@ export function sessions<S>(
     return { user_id, access_token, device_id, expires_in_ms }
   }
 
-  async function current(data: string) {
+  async function current(data: string, hash: string) {
     const device: Device | null = JSON.parse(data)
     if (
       !device ||
       device.expires <= Date.now() ||
       device.generation !== (await generation(device.id)) ||
-      !(await identity.isActive(device.id))
+      !(await identity.isActive(device.id)) ||
+      (identity.isDeviceActive && !(await identity.isDeviceActive(device.id, hash)))
     )
       return
     return device
@@ -102,10 +104,12 @@ export function sessions<S>(
   async function activeUntil(user: string, deviceId: string) {
     if (!indexDevices || !/^[a-f0-9]{32}$/.test(deviceId)) return
     const entry = await storage.read(address(deviceId))
-    if (!entry) return
+    if (!entry?.data.startsWith(sessionPrefix)) return
+    const hash = entry.data.slice(sessionPrefix.length)
+    if (!/^[a-f0-9]{64}$/.test(hash)) return
     const row = await storage.read(entry.data)
     if (!row) return
-    const device = await current(row.data)
+    const device = await current(row.data, hash)
     if (device?.device === deviceId && localUserId(device.id, serverName) === user)
       return device.expires
   }
@@ -117,9 +121,8 @@ export function sessions<S>(
     const hash = digest(token)
     const row = await storage.read(key(hash))
     if (!row) throw invalid()
-    const device = await current(row.data)
-    if (!device || (identity.isDeviceActive && !(await identity.isDeviceActive(device.id, hash))))
-      throw invalid()
+    const device = await current(row.data, hash)
+    if (!device) throw invalid()
     if (logout && !(await storage.compareAndSwap(key(hash), row.version, 'null'))) throw invalid()
     return { user_id: localUserId(device.id, serverName), device_id: device.device }
   }

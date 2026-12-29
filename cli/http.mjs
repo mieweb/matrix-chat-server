@@ -75,10 +75,15 @@ export function routes(profile, host, options, guest = false) {
       host.logout(bearer(request), guest)
       return Response.json({})
     }
-    if (method === 'GET' && pathname === '/api/people')
-      return Response.json({
-        people: await host.people(host.access(request, guest), searchParams.get('roomId'), guest),
-      })
+    if (method === 'GET' && pathname === '/api/people') {
+      const people = await host.people(
+        host.access(request, guest),
+        searchParams.get('roomId'),
+        guest,
+      )
+      host.access(request, guest)
+      return Response.json({ people })
+    }
     if (pathname.startsWith('/_matrix/client/')) {
       const authenticated =
         pathname !== '/_matrix/client/versions' && pathname !== '/_matrix/client/v3/login'

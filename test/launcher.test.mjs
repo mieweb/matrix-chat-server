@@ -178,6 +178,43 @@ for (const cause of ['logout', 'expiry']) {
     const { chunk } = await host.matrix(other.access_token, 'GET', room + '/messages?dir=f')
     assert.ok(!chunk.some((event) => event.type === 'm.room.message'))
   })
+
+  test('journal publication rechecks device ' + cause + ' inside SQLite', async (t) => {
+    const { host, profile, session, request, options } = await localRoom(t)
+    const other = await host.session({}, host.copySession(session.credential))
+    const { db, serverName } = profile
+    const head = serverName + '/rooms'
+    const version = db.prepare('SELECT version FROM matrix_state WHERE id=?')
+    const before = version.get(head).version
+    // End the session after all asynchronous checks and journal preparation,
+    // just as the synchronous statement that would publish the journal runs.
+    const statement = Object.getPrototypeOf(version)
+    const run = statement.run
+    let ended = false
+    t.mock.method(statement, 'run', function (...args) {
+      if (!ended && args[1] === head && JSON.parse(args[0]).pending) {
+        ended = true
+        if (cause === 'logout') host.logout(session.credential)
+        else
+          db.prepare('UPDATE sessions SET expires=0 WHERE credential=?').run(
+            digest(session.credential),
+          )
+      }
+      return run.apply(this, args)
+    })
+    const room = 'rooms/' + encodeURIComponent(session.room.id)
+    const send = request(room + '/send/m.room.message/later', {
+      method: 'PUT',
+      body: JSON.stringify({ msgtype: 'm.text', body: 'later' }),
+    })
+    const result = await routes(profile, host, options)(send, new URL(send.url))
+    assert.ok(ended)
+    assert.equal(result.status, 401)
+    assert.equal((await result.json()).errcode, 'M_UNKNOWN_TOKEN')
+    assert.equal(version.get(head).version, before)
+    const { chunk } = await host.matrix(other.access_token, 'GET', room + '/messages?dir=f')
+    assert.ok(!chunk.some((event) => event.type === 'm.room.message'))
+  })
 }
 
 test('renewal rechecks the credential after the final room lookup', async (t) => {
@@ -216,3 +253,23 @@ test('the stored device deadline and returned lifetime include room setup time',
   assert.equal(now + renewed.expires_in_ms, deadline)
   assert.ok(renewed.expires_in_ms > 0 && renewed.expires_in_ms < 1000)
 })
+
+for (const [path, method] of [['/api/people', 'people']]) {
+  test('revoking a browser session fences a pending ' + path + ' read', async (t) => {
+    const { host, profile, session, request, options } = await localRoom(t)
+    const read = host[method]
+    t.mock.method(host, method, async (...args) => {
+      const result = await read(...args)
+      host.logout(session.credential)
+      return result
+    })
+    const url = new URL(path, 'http://local')
+    url.searchParams.set('roomId', session.room.id)
+    const pending = routes(
+      profile,
+      host,
+      options,
+    )(new Request(url, { headers: request('sync').headers }), url)
+    await assert.rejects(pending, { status: 401 })
+  })
+}

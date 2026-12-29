@@ -3,6 +3,8 @@ import { startWithEnv, folder, start } from './launcher.mjs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { callbackPath, createOidc } from '../cli/oidc.mjs'
+import { openProfile } from '../cli/profile.mjs'
+import { openRoom } from '../cli/room.mjs'
 import { identityProvider, serveIssuer, clientId } from './launcher-oidc-provider.mjs'
 
 const issuer = 'https://identity.example/tenant'
@@ -52,6 +54,7 @@ test('OIDC validates PKCE and browser binding, hands off once and separates iden
   const a = await login()
   assert.equal(a.name, 'Sasha')
   mock.claims.name = 'Renamed'
+  mock.claims.aud = [clientId]
   assert.equal((await login()).id, a.id)
   mock.claims = { sub: 'person-b' }
   const b = await login()
@@ -79,6 +82,7 @@ test('OIDC rejects invalid signatures, issuer, audience, authorized party, nonce
     { badSignature: true },
     { claims: { iss: 'https://other.example' } },
     { claims: { aud: 'other-client' } },
+    { claims: { aud: [clientId, 'other-client'], azp: clientId } },
     { claims: { azp: 'other-client' } },
     { claims: { nonce: 'wrong' } },
     { claims: { exp: Math.floor(Date.now() / 1000) - 1 } },
@@ -91,7 +95,7 @@ test('OIDC rejects invalid signatures, issuer, audience, authorized party, nonce
     })
     await assert.rejects(api.callback(url, cookie))
   }
-  assert.equal(mock.requests, 6)
+  assert.equal(mock.requests, 7)
 })
 
 test('OIDC one-time login expires within a minute, or sooner at ID token expiry', async (t) => {
@@ -267,4 +271,34 @@ test('a short-lived OIDC session expires for both Matrix and renewal without log
   await new Promise((resolve) => setTimeout(resolve, mock.claims.exp * 1000 - Date.now() + 20))
   assert.equal((await who()).status, 401)
   assert.equal((await app.session({}, session.credential)).status, 401)
+})
+
+test('concurrent first OIDC guest sign-ins share membership but receive separate devices', async (t) => {
+  const options = { mode: 'oidc', issuer, clientId, temporary: true, room: 'general' }
+  const profile = openProfile(options)
+  t.after(profile.close)
+  const host = await openRoom(profile, options)
+  const login = () =>
+    host.session({}, undefined, true, {
+      id: 'oidc_sam',
+      name: 'Sam',
+      invite: host.invites.issue().code,
+      expiresAt: Date.now() + 60_000,
+    })
+  const handle = host.server.handle
+  let other
+  let invites = 0
+  t.mock.method(host.server, 'handle', async (request) => {
+    if (new URL(request.url).pathname.endsWith('/invite')) {
+      if (++invites === 1) return new Response(null, { status: 403 })
+      // Finish the other login after the membership check but before this invite.
+      if (invites === 2) other = await login()
+    }
+    return handle(request)
+  })
+  await assert.rejects(login(), { status: 403 })
+  const first = await login()
+  assert.equal(first.user_id, other.user_id)
+  assert.notEqual(first.device_id, other.device_id)
+  assert.deepEqual(first.people, [{ id: first.user_id, name: 'Sam' }])
 })

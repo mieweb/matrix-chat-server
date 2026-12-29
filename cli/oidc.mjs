@@ -143,8 +143,11 @@ export async function discoverOidc({ issuer, clientId }) {
             expectedState: state,
           })
           const claims = result.claims()
+          const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
           if (
             claims.iss !== issuer ||
+            audience.length !== 1 ||
+            audience[0] !== clientId ||
             typeof claims.sub !== 'string' ||
             !claims.sub ||
             (claims.azp !== undefined && claims.azp !== clientId)
