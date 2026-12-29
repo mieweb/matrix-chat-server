@@ -166,7 +166,12 @@ export function dynamicMembership(
     return room.id
   }
 
-  async function invite(id: string, creator: string, target: string) {
+  async function invite(
+    id: string,
+    creator: string,
+    target: string,
+    onDispatch?: (pending: boolean) => void,
+  ) {
     await ready()
     await local(creator)
     const destination = userParts(target).server
@@ -177,11 +182,16 @@ export function dynamicMembership(
     if (destination === server) await local(target)
     else {
       const remote = peer(destination)
-      const result = await remote.signed(endpoint('v2/invite', id, eventId(event)), {
-        room_version: '11',
-        event,
-        invite_room_state: [room.graph!.pdus![room.events[0].event_id]],
-      })
+      const result = await remote.signed(
+        endpoint('v2/invite', id, eventId(event)),
+        {
+          room_version: '11',
+          event,
+          invite_room_state: [room.graph!.pdus![room.events[0].event_id]],
+        },
+        'PUT',
+        onDispatch,
+      )
       const signed = verifyPdu(result.event, server, pin(server), {
         ...remote,
         serverName: destination,

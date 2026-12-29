@@ -7,7 +7,7 @@ import { runCommand, runningServer, ownerCommand, terminal } from './terminal.mj
 import { parseArgs } from 'node:util'
 import { resolve } from 'node:path'
 import { spawn } from 'node:child_process'
-import { openProfile, label, UserError } from './profile.mjs'
+import { openProfile, label, sharedRoomTarget, UserError } from './profile.mjs'
 import { openRoom } from './room.mjs'
 import { listen, routes } from './http.mjs'
 
@@ -70,7 +70,7 @@ function parse(argv, flow) {
     },
     requestedPort: args.port,
     reuse,
-    sharedName: flow === 'invite' ? label(args.room ?? 'Shared', 'shared room name') : undefined,
+    sharedName: flow === 'invite' ? sharedRoomTarget(args.room) : undefined,
     mode: args.anon ? 'anon' : 'oidc',
     issuer: args.oidc,
     clientId: args['client-id'],

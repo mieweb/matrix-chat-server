@@ -1,6 +1,7 @@
 import type { Pdu } from './pdu.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { MatrixError } from '../errors.js'
+import { roomStore } from '../room-store.js'
 import type { Storage } from '../storage.js'
 
 interface Transaction {
@@ -30,21 +31,12 @@ export async function queuedIds(storage: Storage, origin: string) {
   return new Set(queue.pending.map((item) => item.id))
 }
 
-// Per destination, Matrix requires a 200 for the head transaction before
-// starting the next ID. The host calls flush and schedules retries. A worker
-// crash can repeat a send, so receivers must deduplicate the stable ID.
-export function outbox(
-  storage: Storage,
-  origin: string,
-  destination: string,
-  send: (txnId: string, body: Record<string, unknown>) => Promise<void>,
-) {
+function queueUpdate(storage: Storage, origin: string) {
   // A device retry is scoped to the origin, even if its payload names a
   // different destination. Keep deduplication and queue insertion atomic.
   const key = queueKey(origin)
-  const forPeer = (txn: Transaction) => txn.destination === destination
 
-  async function update<T>(edit: (queue: Queue) => T | undefined) {
+  return async function update<T>(edit: (queue: Queue) => T | undefined) {
     for (let attempt = 0; attempt < 32; attempt++) {
       const row = await storage.read(key)
       const queue: Queue = row ? JSON.parse(row.data) : { pending: [], seen: [] }
@@ -54,6 +46,57 @@ export function outbox(
     }
     throw new MatrixError(503, 'M_UNKNOWN', 'Concurrent federation writes, retry later')
   }
+}
+
+// The launcher serializes this with flush. A retired introduction can no
+// longer receive a transaction, even if another room still uses that peer.
+// Repeat both removals after a crash, retaining receipts and deduplication IDs.
+export async function retireRoomDeliveries(
+  storage: Storage,
+  origin: string,
+  retired: ReadonlyMap<string, ReadonlySet<string>>,
+  revoked: ReadonlySet<string>,
+) {
+  const store = roomStore(origin, storage)
+  const obsolete = (roomId: string, destination: string) =>
+    revoked.has(destination) || retired.get(roomId)?.has(destination)
+  if ((await store.pending()).some((tx) => obsolete(tx.pdu.room_id, tx.destination))) {
+    await store.update(async ({ rooms }) => {
+      let changed = false
+      for (const { id, graph } of rooms) {
+        if (!graph || (!revoked.size && !retired.has(id))) continue
+        const before = graph.pending.length
+        graph.pending = graph.pending.filter((tx) => !obsolete(id, tx.destination))
+        if (before !== graph.pending.length) changed = true
+      }
+      return changed
+    })
+  }
+  const update = queueUpdate(storage, origin)
+  await update((queue) => {
+    const before = queue.pending.length
+    queue.pending = queue.pending.filter(({ body, destination }) => {
+      if (revoked.has(destination)) return false
+      const pdus = body.pdus
+      return (
+        !Array.isArray(pdus) || pdus.length !== 1 || !retired.get(pdus[0].room_id)?.has(destination)
+      )
+    })
+    if (before !== queue.pending.length) return true
+  })
+}
+
+// Per destination, Matrix requires a 200 for the head transaction before
+// starting the next ID. The host calls flush and schedules retries. A worker
+// crash can repeat a send, so receivers must deduplicate the stable ID.
+export function outbox(
+  storage: Storage,
+  origin: string,
+  destination: string,
+  send: (txnId: string, body: Record<string, unknown>) => Promise<void>,
+) {
+  const forPeer = (txn: Transaction) => txn.destination === destination
+  const update = queueUpdate(storage, origin)
 
   async function append(id: string, pdus: Pdu[], edus: Record<string, unknown>[]) {
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(id))

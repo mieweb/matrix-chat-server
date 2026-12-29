@@ -67,6 +67,8 @@ test(
     guest.write(invite)
     await guest.wait(/Type send/)
     guest.write('send')
+    await guest.wait(/Type allow/)
+    guest.write('allow')
     const fingerprint = /Fingerprint  ([0-9a-f-]+)\r?\n/
     assert.ok((await guest.wait(fingerprint))[1] === (await host.wait(fingerprint))[1])
     guest.write('yes')
@@ -195,6 +197,8 @@ test(
     }
     const session = await attempt()
     session.write('send')
+    await session.wait(/Type allow/)
+    session.write('allow')
     await host.wait(/Type yes only/)
     host.write('no')
     await host.wait(/Invitation cancelled/)
@@ -228,6 +232,41 @@ test(
     assert.equal(JSON.parse((await cli('status')).stdout).state, 'offering')
     await replacement.stop()
     await guest.stop()
+    await host.stop()
+  },
+)
+
+test(
+  'declining owner introductions sends no answer and leaves the host invitation open',
+  { timeout: 30000 },
+  async (t) => {
+    const hostDir = folder(t)
+    const host = await interactive(
+      t,
+      'invite',
+      ...settings(hostDir),
+      ...network,
+      '--room',
+      'Project',
+    )
+    await attach(host, 'Alex')
+    const code = (await host.wait(offer))[1]
+    const guest = await interactive(t, 'join', ...settings(folder(t)), ...network)
+    await attach(guest, 'Sam')
+    await guest.wait(/Paste invitation:/)
+    guest.write(code)
+    await guest.wait(/Type send/)
+    guest.write('send')
+    await guest.wait(/Type allow/)
+    guest.write('no')
+    assert.equal((await guest.done)[0], 1)
+    const status = await promisify(execFile)(process.execPath, [
+      binary,
+      'status',
+      '--data-dir',
+      hostDir,
+    ])
+    assert.equal(JSON.parse(status.stdout).state, 'offering')
     await host.stop()
   },
 )

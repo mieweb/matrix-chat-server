@@ -38,7 +38,7 @@ function Scope({ info, shared }) {
   return (
     <div className="scope">
       {shared || info.lan ? <Globe size={15} /> : <Monitor size={15} />}
-      {shared ? 'Paired room' : info.lan ? 'Local network' : 'This device only'}
+      {shared ? 'Shared room' : info.lan ? 'Local network' : 'This device only'}
       {info.temporary && ' · Temporary'}
     </div>
   )
@@ -259,49 +259,81 @@ function invitedRoom({ rooms, focus }) {
   return rooms.find((item) => item.shared && item.id === focus)
 }
 
+function roomLabel(item, rooms) {
+  if (!item.shared) return item.name + ' (local)'
+  const others = rooms.filter((r) => r.shared && r.id !== item.id && r.name === item.name)
+  if (!others.length) return item.name + ' (shared)'
+  const owner = item.owner && !others.some((r) => r.owner === item.owner)
+  return item.name + ' · ' + (owner ? item.owner : item.id.slice(1, 9))
+}
+
 function Chat({ session, info, signOut }) {
   const initial = info.pairing && !info.guestOnly && invitedRoom(session)
   const [rooms, setRooms] = useState(session.rooms)
-  const [room, setRoom] = useState(initial || session.room)
+  const [roomId, setRoomId] = useState((initial || session.room).id)
+  const room = rooms.find((item) => item.id === roomId) ?? session.room
   const [members, setMembers] = useState(room.id === session.room.id ? session.people : [])
+  const [notice, setNotice] = useState('')
   const [sending, setSending] = useState(false)
   const hasDraft = useRef(false)
   const selected = useRef(false)
+  const followed = useRef(new Set(session.rooms.map((item) => item.id)))
+
   // SuperChat clears the composer optimistically, then restores failed sends.
   const stayInRoom = useEffectEvent(() => selected.current || hasDraft.current || sending)
 
+  const openRoom = useCallback((id, message = '') => {
+    hasDraft.current = false
+    setMembers([])
+    setNotice(message)
+    setRoomId(id)
+  }, [])
+
   useEffect(() => {
-    if (!info.pairing || info.guestOnly || initial) return
+    if (info.guestOnly) return
     const controller = new AbortController()
     const { signal } = controller
     let timer
-    // Pairing can finish after the local browser has signed in. Only follow
-    // an invitation once, and never interrupt the user's choice or draft.
+    // A running server can acquire or lose memberships after sign-in. Only
+    // follow each invitation once, without interrupting a draft or selection.
     async function refresh() {
       try {
         const result = await request('rooms', { signal, token: await session.getToken() })
         if (signal.aborted) return
+        const next = result.rooms
+        setRooms((previous) =>
+          previous.length === next.length &&
+          previous.every(
+            (r, i) => r.id === next[i].id && r.name === next[i].name && r.owner === next[i].owner,
+          )
+            ? previous
+            : next,
+        )
         const target = invitedRoom(result)
-        if (target) {
-          setRooms(result.rooms)
-          if (stayInRoom()) return
-          if (!document.querySelector('dialog[open]')) {
-            setMembers([])
-            setRoom(target)
-            return
+        if (!next.some((item) => item.id === roomId)) {
+          selected.current = true
+          openRoom(
+            session.room.id,
+            'You no longer have access to that room. Your local room is open.',
+          )
+        } else if (target && !followed.current.has(target.id)) {
+          if (stayInRoom()) followed.current.add(target.id)
+          else if (!document.querySelector('dialog[open]')) {
+            followed.current.add(target.id)
+            openRoom(target.id)
           }
         }
       } catch (error) {
         if (error.status === 401 || error.status === 403) return
       }
-      if (!signal.aborted) timer = setTimeout(refresh, 2000)
+      if (!signal.aborted) timer = setTimeout(refresh, info.pairing ? 2000 : 10000)
     }
     refresh()
     return () => {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [session, initial, info.pairing, info.guestOnly])
+  }, [session, roomId, info.pairing, info.guestOnly, openRoom])
 
   const connect = useCallback(
     async (signal) =>
@@ -330,18 +362,19 @@ function Chat({ session, info, signOut }) {
         {rooms.length > 1 && (
           <select
             aria-label="Room"
+            title={room.id}
             value={room.id}
             disabled={sending}
             onChange={(event) => {
+              if (hasDraft.current && !confirm('Discard your unsent message and switch rooms?'))
+                return
               selected.current = true
-              setMembers([])
-              setRoom(rooms.find((item) => item.id === event.target.value))
+              openRoom(event.target.value)
             }}
           >
             {rooms.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-                {item.shared ? ' (shared)' : ' (local)'}
+              <option key={item.id} value={item.id} dir="auto">
+                {roomLabel(item, rooms)}
               </option>
             ))}
           </select>
@@ -350,6 +383,7 @@ function Chat({ session, info, signOut }) {
           {people.find((p) => p.id === session.user_id)?.name}
         </span>
         <Members
+          key={room.id}
           people={people}
           self={session.user_id}
           signOut={signOut}
@@ -357,6 +391,14 @@ function Chat({ session, info, signOut }) {
           terminalCredential={!info.guestOnly && session.credential}
         />
       </header>
+      <span className="sr-only" role="status">
+        {rooms.length > 1 && `Viewing ${roomLabel(room, rooms)}. ${rooms.length} rooms available.`}
+      </span>
+      {notice && (
+        <p className="warning" role="status">
+          {notice}
+        </p>
+      )}
       {info.temporary && (
         <p className="warning">Messages and accounts are deleted when the server stops.</p>
       )}

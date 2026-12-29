@@ -69,7 +69,21 @@ export function terminal(profile, host, options) {
       return undefined
     }
   }
-  async function command({ action, name, room, message, id, input, network, auth, invitation }) {
+  async function command({
+    action,
+    name,
+    room,
+    message,
+    id,
+    input,
+    network,
+    auth,
+    invitation,
+    peer,
+    member,
+    selected,
+    introductions,
+  }) {
     if (action === 'peer-setup') {
       if (
         auth &&
@@ -105,6 +119,10 @@ export function terminal(profile, host, options) {
         fingerprint: input,
         roomName: room,
         invitation,
+        peer,
+        member,
+        selected,
+        introductions,
       })
       return JSON.stringify(result, null, 2)
     }
@@ -213,6 +231,24 @@ async function paste(action) {
   }
 }
 
+// The pairing API can infer a sole peer. Never do that for a destructive
+// command typed at a shell, or silently discard a second target.
+function checkTarget(action, { values, positionals, tokens }) {
+  const flags = tokens.filter((token) => token.kind === 'option')
+  const only = (...names) => {
+    if ('data-dir' in values) names.push('data-dir')
+    return flags.length === names.length && names.every((name) => values[name]?.trim())
+  }
+  if (action === 'remove' && (positionals.length || !only('room', 'member')))
+    throw new UserError('Usage: mxchat remove --room NAME --member FULL_MXID')
+  if (action === 'disconnect' && (positionals.length || !only('peer')))
+    throw new UserError('Usage: mxchat disconnect --peer SERVER')
+  if (action === 'revoke' && (positionals.length !== 1 || !positionals[0].trim() || !only()))
+    throw new UserError('Usage: mxchat revoke ID')
+  if (action === 'decline' && (positionals.length || !only()))
+    throw new UserError('Usage: mxchat decline')
+}
+
 export async function runCommand(action, args) {
   let parsed
   try {
@@ -220,11 +256,13 @@ export async function runCommand(action, args) {
     parsed = parseArgs({
       args,
       allowPositionals: true,
-      options: { 'data-dir': text, name: text, room: text },
+      tokens: true,
+      options: { 'data-dir': text, name: text, room: text, peer: text, member: text },
     })
   } catch {
     throw new UserError('Invalid command options.')
   }
+  checkTarget(action, parsed)
   const { values, positionals } = parsed
   const needsInput = ['connect', 'accept', 'approve'].includes(action)
   if (needsInput && positionals.length)
@@ -235,6 +273,8 @@ export async function runCommand(action, args) {
   const output = await ownerCommand(running, action, {
     input,
     room: values.room,
+    peer: values.peer,
+    member: values.member,
     name: values.name,
     message: positionals.join(' '),
     id: positionals[0],

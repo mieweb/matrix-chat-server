@@ -14,18 +14,18 @@
 
 **Run a private room on your computer.** [Watch the launcher](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@69a98c2112fedebaa5c4c5fe2da6325f62f7986c/walkthrough/matrix-chat-server.mp4#t=66) open SuperChat and store the conversation locally in SQLite.
 
-> **Preview** · Until `mxchat` is published on npm, [install it locally](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher.md#take-the-room-offline) and run this command from the install directory.
+> **Preview** · Until `mxchat` is published on npm, [install it locally](docs/launcher.md#take-the-room-offline) and run this command from the install directory.
 
 ```sh
 npx mxchat --anon
 ```
 
-Choose a display name and start chatting. By default the room is reachable only on this computer. To verify the people who sign in, [configure OpenID Connect (OIDC)](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher-oidc.md) in a separate profile.
+Choose a display name and start chatting. By default the room is reachable only on this computer. To verify the people who sign in, [configure OpenID Connect (OIDC)](docs/launcher-oidc.md) in a separate profile.
 
 <details>
 <summary>Invite a browser guest or share a room with another server</summary>
 
-A [browser guest](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher.md#invite-a-browser-on-your-lan) connects to your server and follows its sign-in policy. A [federated partner](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher-pairing.md) runs a separate server and receives a copy of the shared room’s history. Local rooms stay on their original server.
+A [browser guest](docs/launcher.md#invite-a-browser-on-your-lan) connects to your server and follows its sign-in policy. A [federated partner](docs/launcher-pairing.md) runs a separate server and receives a copy of the shared room’s history. Local rooms stay on their original server.
 
 Anonymous mode accepts a chosen name. OIDC verifies the account through an identity provider. Both modes use signed Matrix events. Each server sets its own sign-in policy, so every participating server must require OIDC if everyone in the room needs a verified identity.
 
@@ -51,7 +51,7 @@ To try a shared room on a private network, install the preview on both computers
 
 Alice asks “Coffee after standup?” Bob replies “Yes!” Alice edits the question to “Coffee at 6 a.m.?” Bob can open **Edited** and choose **Reconfirm**. Alice sees his confirmation on her computer.
 
-[Invite a third person or join another room](https://github.com/mieweb/matrix-chat-server/blob/85352673818cba0617d9d6063467765e84289356/docs/launcher-pairing.md#add-a-third-person-and-a-second-room)
+To [invite a third person or join another room](docs/launcher-pairing.md#add-a-third-person-and-a-second-room), leave each server running. Alice runs `npx mxchat invite --room design` for each new guest. Bob can run `npx mxchat join` for another invitation. Each profile uses one SQLite database at `~/.mxchat/chat.sqlite`. Use `--data-dir PATH` to choose another profile.
 
 </details>
 
@@ -112,20 +112,6 @@ The three sandbox hosts use [native TypeScript federation](docs/native-federatio
 After `npm ci`, run `sh test/with-document-dbs.sh --native` to [share a room between two Fastify applications](docs/native-federation.md#share-a-room-between-two-applications) using MIE ChimeraDB. The test covers signing keys, public profiles, per-device delivery and [missing history recovery](docs/native-federation.md#recover-missing-history).
 
 Before upgrading, [pin the address of each private peer](docs/network-policy.md) and review [federation request limits, signing keys and offline restore](docs/federation-security.md).
-
-## Run a standalone SuperChat room with mxchat
-
-[Build and install the private launcher](docs/launcher.md) with Node 24 or later. Run `mxchat --anon` to chat on this computer. To share a room between two installations on a private network, run one command on each computer.
-
-```sh
-# Host
-mxchat invite --anon --room design
-
-# Guest
-mxchat join --anon
-```
-
-Paste the host’s invitation at the guest prompt. [Verify the connection together](docs/launcher-pairing.md) before approving it. Each server keeps its own copy of the shared room in `~/.mxchat/chat.sqlite`. Use `--data-dir PATH` to choose a different profile. For the offline walkthrough, run `mxchat --help federation`.
 
 ## Run the Fastify example
 

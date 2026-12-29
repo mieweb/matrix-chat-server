@@ -89,7 +89,7 @@ async function exchange(running, action, room, signal) {
       draft = await peer('invite', { room })
       console.log('Shared room  #' + draft.roomName + '  ' + draft.roomId)
       console.log(
-        'The other server will keep this room’s full history. Share the next line privately. It expires in five minutes.',
+        'This guest will keep the full room history and sync directly with other members. Share the next line privately. It expires in five minutes.',
       )
       console.log('Invitation  ' + prefix + draft.code)
       draft = await until(
@@ -120,7 +120,15 @@ async function exchange(running, action, room, signal) {
         )) !== 'send'
       )
         throw declined()
-      await peer('send-answer', { input: draft.fingerprint })
+      if (
+        draft.introductions &&
+        (await read(
+          'Allow this room’s owner to share your server address and identity with members, introduce future members and enable direct sync in this room? Type allow to opt in.',
+          draft.expires,
+        )) !== 'allow'
+      )
+        throw declined()
+      await peer('send-answer', { input: draft.fingerprint, introductions: draft.introductions })
     }
     console.log('Fingerprint  ' + draft.fingerprint)
     if (
@@ -130,14 +138,14 @@ async function exchange(running, action, room, signal) {
       )) !== 'yes'
     )
       throw declined()
-    const { roomId } = draft
+    const { roomId, fingerprint } = draft
     await peer('approve', { input: draft.fingerprint })
     draft = undefined
     console.log('Waiting for both approvals and signed room membership…')
     await until(
       Date.now() + 5 * 60_000,
       async () => {
-        const status = await peer('status')
+        const status = await peer('status', { selected: fingerprint })
         if (status.roomId !== roomId || status.state === 'removed')
           throw new UserError('Invitation expired or withdrawn.')
         return status.state === 'linked'

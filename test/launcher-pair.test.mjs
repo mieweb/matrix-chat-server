@@ -173,6 +173,62 @@ test('a countersigned Matrix invitation survives a restart after the pairing cod
   assert.deepEqual((await b.api('joined_rooms')).joined_rooms, [roomId])
 })
 
+for (const outcome of ['declined', 'unreachable', 'rejected by an online server']) {
+  test('a fresh pair is possible after an invitation expires (' + outcome + ')', async (t) => {
+    const a = await install(t, 'alice'),
+      b = await install(t, 'bob'),
+      c = await install(t, 'carol')
+    // An unrelated pairing lets Bob answer key requests even after declining.
+    const online = outcome === 'rejected by an online server'
+    if (online) await link(c, b)
+    const { offer, fingerprint, roomId } = await prepare(a, b)
+    if (online) await b.command('decline')
+    const start = b.paths.length
+    if (outcome === 'unreachable') await new Promise((resolve) => b.listener.close(resolve))
+    await a.command('approve', { fingerprint })
+    if (outcome === 'declined') await b.command('decline')
+    assert.equal(
+      b.paths.slice(start).some((path) => path.includes('/invite/')),
+      online,
+    )
+    t.mock.method(Date, 'now', () => offer.expires + 1)
+    await a.restart()
+    assert.equal((await a.command('status')).state, 'disabled')
+    await assert.rejects(a.command('retry'))
+    assert.notEqual((await prepare(a, c)).roomId, roomId)
+  })
+}
+
+test('a lost invite acknowledgement recovers the same room after expiry and restart', async (t) => {
+  const a = await install(t, 'alice'),
+    b = await install(t, 'bob')
+  const { offer, fingerprint, roomId } = await prepare(a, b)
+  await b.command('approve', { fingerprint })
+  b.lose = '/invite/'
+  await a.command('approve', { fingerprint })
+  assert.equal(b.lose, null)
+  const invites = await b.pairing.server.federation.rooms.membership.invites(b.userId)
+  assert.deepEqual(
+    invites.map((invite) => invite.room_id),
+    [roomId],
+  )
+  // A later failed key check cannot rule out that earlier countersignature.
+  await b.pairing.close()
+  await a.command('retry')
+  t.mock.method(Date, 'now', () => offer.expires + 1)
+  await a.restart()
+  await b.restart()
+  // Recovery can only retry the invitation until the guest countersigns it.
+  assert.equal(
+    (await a.pairing.handle(new Request(a.endpoint + '/_matrix/key/v2/server'))).status,
+    404,
+  )
+  await a.command('retry')
+  assert.equal((await b.command('retry')).state, 'linked')
+  assert.equal((await a.command('retry')).state, 'linked')
+  assert.deepEqual((await b.api('joined_rooms')).joined_rooms, [roomId])
+})
+
 test('two SQLite profiles recover a lost join, preserve split replies and exchange author-only confirmations', async (t) => {
   const a = await install(t, 'alice'),
     b = await install(t, 'bob')
@@ -320,4 +376,27 @@ test('the scheduled worker exchanges messages without manual retry or any browse
   await waitFor(async () => (await view(b, roomId))[0]?.id === id)
   assert.ok(a.paths.some((p) => p.includes('/send_join/')))
   assert.ok(b.paths.some((p) => p.includes('/v1/send/')))
+})
+
+test('the single-pair profile migration preserves the room, pause and original privacy terms', async (t) => {
+  const a = await install(t, 'alice'),
+    b = await install(t, 'bob')
+  const roomId = await link(a, b)
+  const { db } = a.profile
+  const legacy = JSON.parse(db.prepare('SELECT data FROM launcher_links').get().data)
+  delete legacy.introductions
+  delete legacy.contacts
+  legacy.paused = true
+  db.exec(
+    'CREATE TABLE launcher_pair (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT); DROP TABLE launcher_links',
+  )
+  db.prepare('INSERT INTO launcher_pair VALUES (1,?)').run(JSON.stringify(legacy))
+  await a.restart()
+  assert.equal((await a.command('status')).state, 'paused')
+  assert.equal((await a.command('resume')).roomId, roomId)
+  const migrated = JSON.parse(a.profile.db.prepare('SELECT data FROM launcher_links').get().data)
+  assert.ok(!migrated.introductions)
+  await send(a, roomId, text('After upgrade'))
+  await a.command('retry')
+  assert.equal((await view(b, roomId))[0].text, 'After upgrade')
 })

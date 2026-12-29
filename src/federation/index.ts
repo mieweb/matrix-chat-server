@@ -117,6 +117,7 @@ export function federation(
       : undefined
   function queue(destination: string) {
     const target = peer(destination)
+    if (target.verifyOnly) throw denied()
     return outbox(storage, name, destination, async (id, body) => {
       const pdu = Array.isArray(body.pdus) && body.pdus[0]
       if (pdu ? !shared : !Array.isArray(body.edus) || !device.allows(body.edus[0]?.content?.type))
@@ -183,7 +184,7 @@ export function federation(
       { method, uri, destination: name, content },
       (server, id) => {
         const remote = peers.get(server)
-        return remote?.keyId === id ? remote.publicKey : undefined
+        return remote?.keyId === id && !remote.verifyOnly ? remote.publicKey : undefined
       },
     )
     const operation = transaction

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
+import { createServer } from 'node:net'
+import { once } from 'node:events'
 import test from 'node:test'
 import Fastify from 'fastify'
 import { createMatrixServer, createMemoryStorage, federationPublicKey } from '../dist/index.js'
@@ -101,6 +103,7 @@ test('native federation is opt-in and rejects unusable peers and unexpected sign
     { baseUrl: 'https://one.test/path' },
     { serverName: here },
     { publicKey: 'bad' },
+    { verifyOnly: 'true' },
   ])
     assert.throws(() => make(undefined, { ...config, peers: [{ ...peer, ...change }] }))
   const store = createMemoryStorage()
@@ -136,6 +139,50 @@ test('a new dynamic room can record local history without authorizing any networ
   assert.equal(await chat.federation.pending(), 0)
   await signed(chat, query, undefined, 401)
   await assert.rejects(chat.federation.queryProfile('@alex:' + there), { status: 403 })
+})
+
+test('a historical signing key cannot authenticate requests or receive live traffic', async (t) => {
+  let connections = 0
+  const listener = createServer((socket) => {
+    connections++
+    socket.destroy()
+  })
+  listener.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  t.after(() => listener.close())
+  const retired = {
+    ...peer,
+    verifyOnly: true,
+    address: '127.0.0.1',
+    baseUrl: 'https://127.0.0.1:' + listener.address().port,
+  }
+  const chat = make(undefined, {
+    ...config,
+    peers: [retired],
+    rooms: true,
+    dynamicMembership: true,
+    profile: () => ({ displayname: 'Sam' }),
+  })
+  const sam = await chat.exchange('sam')
+  await signed(chat, query, undefined, 401)
+  await signed(chat, send + 'retired', transaction(sam, 'retired'), 401)
+  assert.deepEqual((await sync(chat, sam)).to_device.events, [])
+  const api = chat.federation
+  const room = await api.rooms.membership.create(sam.user_id)
+  const target = '@alex:' + there
+  await assert.rejects(api.verifyPeer(there), { status: 403 })
+  await assert.rejects(api.queryProfile(target), { status: 403 })
+  await assert.rejects(api.rooms.membership.invite(room, sam.user_id, target), { status: 403 })
+  await call(
+    chat,
+    client + 'sendToDevice/' + type + '/retired',
+    'Bearer ' + sam.access_token,
+    deviceMessage({ body: 'private' }),
+    403,
+  )
+  await assert.rejects(api.flush(there), { status: 403 })
+  assert.equal(await api.pending(), 0)
+  assert.equal(connections, 0)
 })
 
 test('only the authenticated peer sees fields explicitly shared by the host', async () => {

@@ -36,6 +36,12 @@ export function label(value, what) {
   return text
 }
 
+export function sharedRoomTarget(value = 'Shared') {
+  // Full Matrix room IDs can exceed the display-name limit.
+  if (typeof value === 'string' && /^![\w-]{24}:[a-z0-9.-]{1,255}$/.test(value)) return value
+  return label(value, 'shared room name')
+}
+
 function privateFolder(path) {
   mkdirSync(path, { recursive: true, mode: 0o700 })
   const stat = lstatSync(path)

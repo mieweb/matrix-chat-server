@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { createServer as secureServer } from 'node:https'
 import { readFileSync } from 'node:fs'
 import { UserError } from './profile.mjs'
+import { isRoster } from './roster.mjs'
 import { answerPath } from './invitation.mjs'
 import { bearer } from './room.mjs'
 import { payload } from '../dist/request.js'
@@ -23,6 +24,7 @@ export function routes(profile, host, options, guest = false) {
       guest &&
       options.pairing &&
       (pathname === answerPath ||
+        isRoster(pathname) ||
         pathname.startsWith('/_matrix/key/') ||
         pathname.startsWith('/_matrix/federation/'))
     )

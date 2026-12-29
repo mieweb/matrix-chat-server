@@ -1,12 +1,13 @@
-# How two SuperChat installations trust each other
+# How SuperChat installations share rooms
 
-Alice and Bob each start SuperChat on a laptop. They want to share one
-conversation without sending their private room histories to each other.
-They can pair directly on a private network, even without internet access.
+Alice wants to invite Bob and Carol into `#design` and discuss a budget
+with Bob in `#operations`. Each person runs one local server. Alice and Bob
+keep both conversations. Carol receives only `#design`. Their computers
+can communicate on a private network without internet access.
 
-**The launchers generate the keys. Alice and Bob verify the connection.**
-They compare one fingerprint over a trusted channel before approving the
-connection. Both servers can read and store the shared messages.
+**The launchers generate the keys. You decide whom to trust.** Each guest
+compares a shared fingerprint with the room owner. The guest then relies on
+the owner’s signed introductions to the other servers in this room.
 
 ## Who can read a message?
 
@@ -24,9 +25,9 @@ sends it to Bob’s server over HTTPS. Bob’s server checks the signature and
 room permissions before accepting the event. Bob reads his local copy.
 
 **TLS encrypts the traffic between servers. This pilot has no end-to-end
-encryption.** Both servers process readable text, including earlier revisions.
+encryption.** Each participating server can read the messages and earlier revisions.
 SQLite stores that history and the installation’s private signing key without
-database encryption. Someone with access to either profile could read the
+database encryption. Someone with access to a member’s profile could read the
 conversation. Protect the profile and its backups. Use synthetic messages only.
 
 ## Which keys do I need?
@@ -53,8 +54,10 @@ channel used to send the codes.
 
 ## Invite someone to keep a local copy
 
-Use two [installed launchers](launcher.md) on a private IPv4 network with
-accurate clocks. Each profile supports one active peer and one shared room.
+Start with an [installed launcher](launcher.md) on each computer. Use a
+private IPv4 network and keep the clocks accurate. The room creator issues
+a separate invitation for each person. Finish or decline the current
+invitation before starting another on the same profile.
 
 ```sh
 # Alice’s computer
@@ -73,42 +76,82 @@ mxchat join --anon
    there now. She sends Bob the entire `mxchat://join#…` invitation privately
    and leaves the terminal and listener running. It expires in five minutes.
 3. **Bob** pastes the invitation at the prompt, never on the command line.
-   He checks the room, host and destination address before typing `send`.
-   This sends his name, server address and public keys to Alice.
-4. **Both** check the other participant and endpoint. Compare **all eight
+   He checks the room, host and address before typing `send`.
+4. **Bob** types `allow` only if he trusts Alice to introduce current and
+   future participants in this room. This lets her share his display name,
+   Matrix user ID, server name, network address, public signing key and TLS
+   certificate with their servers. Bob’s server will also use the addresses
+   Alice supplies to contact other members directly. If he declines, the
+   launcher cancels the exchange before sending his answer.
+5. **Both** check the other participant and address. Compare **all eight
    fingerprint groups** in person or on an independently trusted call. If
    anything looks wrong, cancel. Only if everything matches, both type `yes`.
-5. **Both** wait for `Linked` after the signed invitation and join. SuperChat
-   opens the shared room automatically unless there’s an unsent draft. In
-   that case, finish the draft and choose the shared room. Check that Bob
-   sees Alice’s earlier message and Alice sees his reply.
+6. **Both** wait for `Linked`. Bob should see Alice’s earlier message and
+   Alice should see his reply. If SuperChat keeps a draft or a previously
+   selected conversation open, use the room selector to open `#design`.
 
 Links from `mxchat share` with a `#invite=` fragment grant browser access
 only. They cannot be used with `mxchat join`. Keep invitations out of shell
 history, logs and screenshots. Never share private keys or login tokens.
 
+## Add a third person and a second room
+
+Leave Alice’s and Bob’s servers running. Open a second terminal on each
+computer using the same profile. Use a fresh invitation each time and
+repeat the consent and fingerprint checks.
+
+1. **Add Carol to design.** Alice runs `mxchat invite --room design`
+   again. Carol starts her own server with `mxchat join --anon` and pastes
+   the new invitation. She receives the earlier conversation, including
+   Bob’s reply.
+2. **Open operations for Alice and Bob.** After Carol joins, Alice runs
+   `mxchat invite --room operations`. Bob runs `mxchat join` on the same
+   computer he already uses for `design` and pastes Alice’s new invitation.
+
+Only the room creator can invite someone to that room. Bob can also
+create and host his own rooms on this server.
+
+Run `mxchat rooms` on each computer. Carol should see `design` and her local
+room. She has no access to `operations`. If two rooms share a name, copy the
+full ID from `mxchat rooms` and use it in single quotes after `--room`.
+Run `mxchat who --room design` to see everyone’s full Matrix user ID.
+
+Once all three see each other in `design`, have Bob and Carol exchange a
+message. After both guests have synced the introductions and membership,
+they can keep exchanging messages directly while Alice’s server is offline.
+Alice catches up when she returns. She needs to be online to invite another
+member or remove someone.
+
 ## Start, reuse and restart the servers
 
-Each command starts a local browser service on `127.0.0.1` and an HTTPS
-listener for peers. Allow inbound TCP on the peer port only from the other
-computer. Use `--address 192.168.1.5` with your own private IPv4 address to
-select an interface, `--lan-port` for the peer port (default 8788), `--port`
-for the browser port (default 8787) or `--no-open` to open the URL yourself.
+Both `invite` and `join` start or reuse a local browser service on
+`127.0.0.1` and an HTTPS listener for peers. Allow inbound TCP on the peer
+port only from the participating computers. Use `--address 192.168.1.5`
+with your own private IPv4 address to select an interface, `--lan-port`
+for the peer port (default 8788) and `--port` for the browser port
+(default 8787). Use `--no-open` to open the URL yourself.
 For [OIDC](launcher-oidc.md), replace `--anon` with `--oidc ISSUER --client-id ID`.
 
-The default database is `~/.mxchat/chat.sqlite`. For a different profile,
-append the same `--data-dir PATH` to every command on that computer. With a
-running server, use `mxchat invite --room design` or `mxchat join` in a second
-terminal. This reuses the server’s sign-in settings and enables a peer
-listener if needed. Refresh any browser tab that was open before the peer
-listener started. If you specify a different address or TLS identity, stop
-the server and restart it with those settings first.
+One database, `~/.mxchat/chat.sqlite`, holds every room in the profile.
+For a different profile, append the same `--data-dir PATH` to every command
+on that computer. With a running server, use `mxchat invite --room design`
+or `mxchat join` in a second terminal. This reuses the server’s sign-in
+settings and enables a peer listener if needed. For a different address
+or TLS identity, stop the server and restart it with those settings first.
 
-Keep both servers running while chatting. Press Ctrl+C in the terminal
-that started a server to stop it. To resume sync, run `mxchat --anon --peer-only`
-on each stopped computer with the original profile, address, ports and
-sign-in settings. Reopen the same browser account. No new invitation is
-needed. Use `--lan` instead of `--peer-only` to also invite browser guests.
+**Upgrading a profile.** Stop the previous launcher and back up the whole
+profile directory. Reuse the same sign-in settings and data directory.
+For a profile still under `~/.matrix-chat`, pass `--data-dir ~/.matrix-chat`.
+Starting the peer listener migrates existing approvals and pauses in place.
+Older pairs keep their two-person privacy settings. To add more people,
+create a new room under a different name and invite everyone separately.
+The old conversation stays in the original room.
+
+Press Ctrl+C in the terminal that started a server to stop it. To resume
+sync, run `mxchat --anon --peer-only` on each stopped computer with the
+original profile, address, ports and sign-in settings. Reopen the same
+browser account. No new invitation is needed. To invite browser guests
+as well, replace `--peer-only` with `--lan`.
 
 OpenSSL generates a self-signed certificate valid for 90 days. If you supply
 `--tls-cert` and `--tls-key`, pairing requires a current self-signed leaf
@@ -118,13 +161,16 @@ self-signed leaf. Keep both private keys on their original computer.
 
 ## Pair manually with two codes
 
-For a new empty room or to update an existing peer’s address, start each
-server with `mxchat --anon --peer-only`. Sign in and run `mxchat attach`
-in a second terminal on each computer. Approve its code in that computer’s
-browser. The following commands exchange the signed answer manually.
+Use these steps for a private two-person room on a profile without links,
+or to renew a specific connection. New manual pairs do not enable group
+introductions. Start each server with `mxchat --anon --peer-only`. Sign in
+and run `mxchat attach` in a second terminal on each computer. Approve its
+code in that computer’s browser.
 
-1. **Alice** runs `mxchat pair` and sends Bob just the value of `code`
-   from the JSON output. This offer reserves a new, empty room.
+1. **Alice** runs `mxchat pair` for a new empty room. For an existing
+   link, she runs `mxchat rooms`, then `mxchat pair --room 'ROOM_ID' --member FULL_MXID`.
+   She substitutes the full quoted room ID and Bob’s full Matrix user ID.
+   She sends Bob just the value of `code` from the JSON output.
 2. **Bob** runs `mxchat connect`, pastes Alice’s code at the prompt and
    sends Alice just the `code` from his answer.
 3. **Alice** runs `mxchat accept` and pastes Bob’s answer. The answer
@@ -159,12 +205,20 @@ screenshots. You never need to send a private key or a login token.
 
 ## Test an interruption
 
+Use the room shared only by Alice and Bob for this exercise. A group can
+still receive messages through other members during a direct connection
+pause. Run `mxchat status` and copy the other computer’s `peer` value in
+place of `SERVER`. Use `mxchat status --peer SERVER` to inspect that link
+across rooms. A guest’s `introduced` list identifies other servers the
+owner has introduced. The `pending` count covers the whole profile.
+
 1. Alice asks “Coffee after standup?” Bob replies “Count me in!” and “I’ll
    bring the mugs.” Check that Alice sees both replies.
-2. Bob runs `mxchat pause`. Alice edits the question to “Can you cover
+2. Bob runs `mxchat pause --peer SERVER`. This pauses direct traffic with
+   Alice’s server in **all their rooms**. Alice edits the question to “Can you cover
    my weekend shift?” Bob still sees the coffee question and replies “See
    you in the break room.” Run `mxchat status` to inspect queued delivery.
-3. Bob runs `mxchat resume`. Alice runs `mxchat retry` to request
+3. Bob runs `mxchat resume --peer SERVER`. Alice runs `mxchat retry` to request
    immediate delivery and history repair. All three earlier replies now need
    review. A new reply to the weekend question stays current.
 4. Bob reconfirms one reply, then uses **Reconfirm all** for the other two.
@@ -174,10 +228,12 @@ screenshots. You never need to send a private key or a login token.
 ## Recovery and removal
 
 - **A listener changed.** A new address, port or certificate requires a fresh
-  exchange. Keep the same profiles and participants. Repeat the manual
-  exchange with the original host starting it. Compare the new fingerprint
-  and approve on both computers. Both Matrix identities and the room ID stay
-  the same.
+  exchange. For a single pair, keep the same profiles and participants and
+  repeat the manual exchange with the original host starting it. Compare the
+  new fingerprint and approve on both computers. In a group, conflicting
+  addresses or certificates block introductions. Keep listener settings
+  stable across restarts. A new address cannot silently replace one that
+  other members already approved.
 - **Delivery is blocked.** Check the network, clocks, certificate validity and
   peer status. Retry after correcting the problem. The queue keeps transaction
   IDs. The joining server reuses a signed join after a lost acknowledgement.
@@ -185,21 +241,28 @@ screenshots. You never need to send a private key or a login token.
   For a removal stuck behind another transaction, follow the
   [interrupted join recovery notes](dynamic-membership.md#when-a-join-response-is-lost).
   Preserve both stores and the ordered queue.
-- **End room membership.** The original host runs `mxchat remove`.
-  If a peer is offline, let both sides reconnect and verify removal and
-  delivery before disconnecting. The remote member can retain earlier data.
-- **End trust.** Run `mxchat disconnect` on both computers. Each command
-  revokes trust locally and stops further exchange. It cannot erase the
-  other computer’s copy. This pilot supports one current peer and one shared
-  room per profile. The same profile cannot pair with a revoked server name
-  again. This keeps old queued data out of a new room. Use `pause` for a
-  temporary interruption.
+- **Remove one person from one room.** Alice copies Bob’s full Matrix
+  user ID from `mxchat who --room design` and substitutes it for `FULL_MXID`
+  in `mxchat remove --room design --member FULL_MXID`. Bob keeps his
+  membership in `operations`. When all servers sync, Bob loses access to
+  `design` through the client. Copies already delivered cannot be erased.
+  Other members retain the historical signing key to verify past events.
+  That key alone cannot open a network connection or authorize new requests.
+- **Revoke a server across rooms.** Verify outstanding removals and delivery
+  before disconnecting. `mxchat disconnect --peer SERVER` permanently
+  revokes trust on this computer for that server across every room. The same
+  profile cannot pair with the revoked server again. For a temporary outage
+  use `mxchat pause --peer SERVER` and `mxchat resume --peer SERVER`.
 
 ## Protocol and verification
 
 The launcher extension `org.mieweb.matrix-chat.pair/1` establishes trust through
-the offer and answer. Local rooms created with `m.federate: false` stay private
-to the original server.
+the offer and answer. For group rooms, the owner signs a list of introductions
+for the requesting server and room (`org.mieweb.mxchat.roster/1`). The guest
+verifies the signature, a fresh request nonce and each server’s identity
+before accepting the list. The guest trusts the owner to introduce new
+servers without a separate fingerprint call for every pair. Local rooms
+created with `m.federate: false` stay private to the original server.
 
 Chat, edits, invitations, joins and delivery use
 [native Matrix federation](native-federation.md). SuperChat’s
@@ -212,10 +275,11 @@ From a source checkout with Node 24 and OpenSSL 3, run the pairing tests.
 
 ```sh
 npm run build
-node --test test/launcher-pair.test.mjs test/launcher-invitation.test.mjs test/launcher-join.test.mjs
+node --test test/launcher-pair.test.mjs test/launcher-invitation.test.mjs \
+  test/launcher-join.test.mjs test/launcher-rooms.test.mjs test/launcher-roster.test.mjs
 ```
 
 These tests use independent profiles, SQLite databases and HTTPS listeners on
-loopback. To test across physical devices, use the two-laptop exercise above.
+loopback. To test across physical devices, use the three-person example above.
 The [Synapse comparison](native-federation.md#optional-synapse-interoperability-test)
 exercises the protocol separately.

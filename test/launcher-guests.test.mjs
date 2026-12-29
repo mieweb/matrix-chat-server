@@ -118,6 +118,8 @@ test('only local owner can grant an invited browser access, scoped to one room a
   command('attach', '--name', 'Alex')
   assert.match(command('rooms'), /#general/)
   assert.match(command('who'), /Sam/)
+  const revokeId = /mxchat revoke (\w+)/.exec(command('share'))[1]
+  assert.match(command('revoke', revokeId), /Invitation revoked/)
   const link = command('share')
   const invite = /#invite=([\w-]+)/.exec(link)[1]
   assert.equal((await remote(site, api, { name: 'Sam' })).status, 403)
