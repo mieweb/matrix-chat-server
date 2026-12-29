@@ -88,7 +88,10 @@ export async function createPairing({
         }
       }
     }
-    if (next) entries.push(next)
+    // Roster updates keep the original approval order used by focus().
+    if (next && prior && next.fingerprint === prior.fingerprint)
+      entries.splice(links.indexOf(prior), 0, next)
+    else if (next) entries.push(next)
     const replacement = await build(entries)
     if (next) store.saveAll([...updates, next])
     else store.drop(prior)

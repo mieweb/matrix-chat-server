@@ -216,6 +216,8 @@ async function joinedRooms(t, count, autoRetry = false) {
   for (let i = 0; i < count; i++) {
     links.save({
       roomId: '!' + String(i).padStart(24, '0') + ':' + owner.serverName,
+      roomName: 'Room ' + i,
+      fingerprint: String(i),
       local: guest.actor,
       remote: owner,
       role: 'guest',
@@ -386,4 +388,14 @@ test('a verified leave retires an introduction without another owner response', 
   await pairing.command('retry')
   assert.deepEqual(links.load()[0].contacts, [retired(other)])
   assert.ok(!sent.includes(other.serverName))
+})
+
+test('an older room roster refresh preserves the most recently joined room', async (t) => {
+  const { host, other, links, pairing } = await joinedRooms(t, 2)
+  const [first, latest] = links.load()
+  assert.equal(pairing.focus(first.local.userId), latest.roomId)
+  host.roster = async (id) => [id === first.roomId ? retired(other) : other]
+  await pairing.command('retry')
+  await t.waitFor(() => assert.ok(links.load()[0].contacts[0].retired))
+  assert.equal(pairing.focus(first.local.userId), latest.roomId)
 })
