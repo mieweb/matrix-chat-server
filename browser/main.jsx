@@ -1,0 +1,324 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { ArrowRight, Globe, LogOut, MessagesSquare, Monitor, Users, X } from 'lucide-react'
+import { createClient } from '../examples/superchat/client.mjs'
+import { Conversation } from '../examples/superchat/conversation.jsx'
+import { request, withRenewal } from './session.mjs'
+
+// Consume one-time grants from the fragment before requesting any data.
+// Never send a saved device credential when exchanging a login grant.
+const fragment = new URLSearchParams(location.hash.slice(1))
+if (location.hash) history.replaceState(null, '', '/')
+const login = fragment.get('login')
+const invite = fragment.get('invite')
+
+function Brand() {
+  return (
+    <div className="brand">
+      <span>
+        <MessagesSquare size={21} />
+      </span>
+      SuperChat
+    </div>
+  )
+}
+
+function Scope({ info }) {
+  return (
+    <div className="scope">
+      {info.lan ? <Globe size={15} /> : <Monitor size={15} />}
+      {info.lan ? 'Local network' : 'This device only'}
+      {info.temporary && ' · Temporary'}
+    </div>
+  )
+}
+
+function Join({ info, credential, start, initialError }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(initialError)
+  const needsInvite = info.guestOnly && !invite && !credential
+  const oidc = info.mode === 'oidc' && !credential
+  async function submit(event) {
+    event.preventDefault()
+    if (busy || needsInvite) return
+    setBusy(true)
+    setError('')
+    try {
+      if (oidc) {
+        const { url } = await request('oidc/start', { body: { invite: invite || undefined } })
+        location.assign(url)
+        return
+      }
+      const name = event.currentTarget.elements.name?.value.trim()
+      if (name !== undefined && (!name || [...name].length > 64)) {
+        setError('Choose a name between 1 and 64 characters.')
+        return
+      }
+      await start({ name, invite: invite || undefined }, credential)
+    } catch {
+      setError(
+        invite
+          ? 'Couldn’t join with this invitation. Ask the host for a new link.'
+          : 'Couldn’t join the room. Check that the server is running and try again.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <main className="join">
+      <form onSubmit={submit}>
+        <Brand />
+        <h1>
+          Join <bdi>#{info.room.name}</bdi>
+        </h1>
+        <p>
+          {needsInvite
+            ? 'Ask the host for an invitation to this room.'
+            : invite
+              ? 'Joining gives you access to earlier messages in this room.'
+              : oidc
+                ? 'Use your organization’s account to join this room.'
+                : 'Choose how your name appears in the conversation.'}
+        </p>
+        {!needsInvite && (
+          <>
+            {!oidc && !credential && (
+              <label>
+                Display name
+                <input
+                  name="name"
+                  autoFocus
+                  dir="auto"
+                  required
+                  maxLength={128}
+                  autoComplete="nickname"
+                  placeholder="Your name"
+                />
+              </label>
+            )}
+            <button className="d-primary" disabled={busy}>
+              {busy ? 'Opening…' : oidc ? 'Sign in' : 'Join room'} <ArrowRight size={18} />
+            </button>
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <Scope info={info} />
+        {info.temporary && (
+          <p className="warning">Messages and accounts are deleted when the server stops.</p>
+        )}
+      </form>
+    </main>
+  )
+}
+
+function Members({ people, self, signOut, anonymous }) {
+  const dialog = useRef(null)
+  const [error, setError] = useState('')
+  async function logout() {
+    if (
+      anonymous &&
+      !confirm(
+        'Signing out will remove this anonymous identity from this browser. You may lose access to your messages. Continue?',
+      )
+    )
+      return
+    try {
+      await signOut()
+    } catch {
+      setError('Couldn’t sign out. Check your connection and try again.')
+    }
+  }
+  return (
+    <>
+      <button
+        className="members"
+        aria-label="Room members"
+        onClick={() => dialog.current.showModal()}
+      >
+        <Users size={17} /> {people.length}
+      </button>
+      <dialog ref={dialog} className="demo-edit roster" aria-label="Room members">
+        <button
+          className="dismiss"
+          aria-label="Close members"
+          onClick={() => dialog.current.close()}
+        >
+          <X size={20} />
+        </button>
+        <h2>Room members</h2>
+        <ul>
+          {people.map((person) => (
+            <li key={person.id}>
+              <bdi>{person.name}</bdi>
+              {person.id === self && ' (you)'}
+              <small>{person.id}</small>
+            </li>
+          ))}
+        </ul>
+        <button className="sign-out" onClick={logout}>
+          <LogOut size={16} /> Sign out
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </dialog>
+    </>
+  )
+}
+
+function Chat({ session, info, signOut }) {
+  const [room, setRoom] = useState(session.room)
+  const [members, setMembers] = useState(session.people)
+  const connect = useCallback(
+    async (signal) =>
+      createClient(room.id, session, signal, {
+        async refreshMembers() {
+          const result = await request('people?roomId=' + encodeURIComponent(room.id), {
+            signal,
+            token: await session.getToken(),
+          })
+          if (!signal.aborted) setMembers(result.people)
+        },
+      }),
+    [room.id, session],
+  )
+  const people = members.map(({ id, name }) => ({
+    id,
+    kind: 'human',
+    name: members.some((p) => p.name === name && p.id !== id)
+      ? name + ' · ' + id.split(':')[0].slice(-6)
+      : name,
+  }))
+  return (
+    <main className="demo private-chat">
+      <header>
+        <Brand />
+        <Scope info={info} />
+        {session.rooms.length > 1 && (
+          <select
+            aria-label="Room"
+            value={room.id}
+            onChange={(event) => {
+              setMembers([])
+              setRoom(session.rooms.find((item) => item.id === event.target.value))
+            }}
+          >
+            {session.rooms.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="self" dir="auto">
+          {people.find((p) => p.id === session.user_id)?.name}
+        </span>
+        <Members
+          people={people}
+          self={session.user_id}
+          signOut={signOut}
+          anonymous={info.mode === 'anon'}
+        />
+      </header>
+      {info.temporary && (
+        <p className="warning">Messages and accounts are deleted when the server stops.</p>
+      )}
+      <section className="d-frame">
+        <Conversation
+          key={room.id}
+          compact
+          room={{ id: room.id, title: '#' + room.name }}
+          connect={connect}
+          people={people}
+          placeholder="Write a message…"
+          empty={
+            <div className="welcome">
+              <MessagesSquare size={34} />
+              <h2>
+                Welcome to <bdi>#{room.name}</bdi>
+              </h2>
+              <p>Send the first message to start the conversation.</p>
+            </div>
+          }
+        />
+      </section>
+    </main>
+  )
+}
+
+function App({ info }) {
+  const storage = info.temporary ? sessionStorage : localStorage
+  const key = 'superchat/' + info.serverName
+  const [credential, setCredential] = useState(() => storage.getItem(key))
+  const [session, setSession] = useState()
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  async function start(body, token) {
+    const grant = await request('session', { token, body })
+    storage.setItem(key, grant.credential)
+    setSession(withRenewal(grant))
+  }
+
+  useEffect(() => {
+    const changed = (event) => {
+      if (event.key === key) location.reload()
+    }
+    window.addEventListener('storage', changed)
+    const restore = async () => {
+      try {
+        if (login) await start({ login })
+        else if (credential && !invite) await start({}, credential)
+      } catch (err) {
+        if (!login && ![401, 403].includes(err.status)) {
+          setError('Couldn’t open your session. Reload to try again.')
+          return
+        }
+        if (!login) {
+          storage.removeItem(key)
+          setCredential(null)
+        }
+        setError(
+          login
+            ? 'This sign-in link is no longer valid.'
+            : 'Your session ended. Please join again.',
+        )
+      } finally {
+        setLoading(false)
+      }
+    }
+    restore()
+    return () => window.removeEventListener('storage', changed)
+  }, [])
+
+  if (loading)
+    return (
+      <p className="opening" role="status">
+        Opening room…
+      </p>
+    )
+  if (!session)
+    return <Join info={info} credential={credential} start={start} initialError={error} />
+  return (
+    <Chat
+      session={session}
+      info={info}
+      signOut={async () => {
+        await request('logout', { token: session.credential, body: {} })
+        storage.removeItem(key)
+        location.replace('/')
+      }}
+    />
+  )
+}
+
+const root = createRoot(document.querySelector('#root'))
+try {
+  const info = await request('info')
+  root.render(<App info={info} />)
+} catch {
+  root.render(
+    <main className="opening" role="alert">
+      Couldn’t reach the server. Check that it’s running and <a href="/">try again</a>.
+    </main>,
+  )
+}

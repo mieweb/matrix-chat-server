@@ -107,7 +107,11 @@ export async function connect(roomId, actor, signal, space) {
     signal,
   })
   if (!login.ok) throw new Error('Role unavailable')
-  const { access_token, user_id } = await login.json()
+  return createClient(roomId, await login.json(), signal, { space })
+}
+
+// The caller authenticates the participant. Only send the Matrix device token to Matrix.
+export function createClient(roomId, session, signal, { space, refreshMembers } = {}) {
   const room = 'rooms/' + encodeURIComponent(roomId)
   async function api(method, path, content) {
     const body = JSON.stringify(content)
@@ -118,7 +122,8 @@ export async function connect(roomId, actor, signal, space) {
       signal,
       credentials: 'omit',
       headers: {
-        authorization: 'Bearer ' + access_token,
+        authorization:
+          'Bearer ' + (session.getToken ? await session.getToken() : session.access_token),
         'content-type': 'application/json',
         ...(space && { 'X-Lab-Id': space }),
       },
@@ -149,7 +154,7 @@ export async function connect(roomId, actor, signal, space) {
   }
 
   return {
-    userId: user_id,
+    userId: session.user_id,
     async watch(update, status) {
       let cursor
       while (!signal.aborted) {
@@ -173,6 +178,13 @@ export async function connect(roomId, actor, signal, space) {
             status('Connected')
             continue
           }
+          if (
+            !cursor ||
+            reset ||
+            page.limited ||
+            page.events.some((event) => event.type === 'm.room.member')
+          )
+            await refreshMembers?.()
           const messages = await history()
           if (signal.aborted) return
           update(messages)

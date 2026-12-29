@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const binary = fileURLToPath(new URL('../cli/matrix-chat.mjs', import.meta.url))
+export const binary =
+  process.env.MATRIX_CHAT_BINARY ||
+  fileURLToPath(new URL('../cli/matrix-chat.mjs', import.meta.url))
 export function folder(t) {
   const path = mkdtempSync(join(tmpdir(), 'chat-test-'))
   t.after(() => rmSync(path, { recursive: true, force: true }))
