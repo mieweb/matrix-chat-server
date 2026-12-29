@@ -1,73 +1,73 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:04.500
-What did Sam just say yes to?
+00:00:00.100 --> 00:00:04.500
+Bring federated chat into your own TypeScript or JavaScript app.
 
-00:00:04.500 --> 00:00:06.600
-Sam agreed to coffee.
+00:00:04.720 --> 00:00:08.250
+Say your team works with a design studio.
 
-00:00:06.600 --> 00:00:10.000
-Then Alex changed the question to something completely different.
+00:00:08.780 --> 00:00:11.190
+You each embed Matrix Chat Server.
 
-00:00:10.000 --> 00:00:12.000
-Open the edit history.
+00:00:12.100 --> 00:00:16.820
+Now you can share a project room, while your internal conversations stay private.
 
-00:00:12.000 --> 00:00:15.000
-There’s the original question, and when it changed.
+00:00:18.120 --> 00:00:21.860
+In the sandbox, Sam says yes to coffee.
 
-00:00:15.000 --> 00:00:18.300
+00:00:22.030 --> 00:00:24.120
+Then Alex edits the question.
+
+00:00:24.320 --> 00:00:28.330
+Suddenly, Sam looks ready to fake a medical emergency.
+
+00:00:28.460 --> 00:00:32.610
+Open the edit history, and you can see the bait and switch.
+
+00:00:33.100 --> 00:00:36.650
+Sam’s reply needs review. Riley’s came after the edit.
+
+00:00:37.640 --> 00:00:40.180
 Alex suggests coffee tomorrow instead.
 
-00:00:18.300 --> 00:00:21.000
-That edit travels from Fastify to Meteor.
+00:00:40.370 --> 00:00:44.520
+Only Sam can reconfirm that yes, even from another server.
 
-00:00:21.000 --> 00:00:26.000
-Sam reads the new question and reconfirms with one click.
+00:00:44.840 --> 00:00:47.610
+Now all three servers agree.
 
-00:00:26.000 --> 00:00:30.000
-All three servers now agree.
+00:00:48.120 --> 00:00:51.250
+What if an assistant helps with the coffee order?
 
-00:00:30.000 --> 00:00:33.950
-Now, try it on two computers.
+00:00:51.840 --> 00:00:56.060
+SuperChat folds the finished tool calls into a single line.
 
-00:00:33.950 --> 00:00:39.000
-Alice uses npx to invite someone to the design room.
+00:00:56.280 --> 00:00:59.160
+Open it to check the inputs and results.
 
-00:00:39.000 --> 00:00:42.000
-Bob runs join.
+00:00:59.840 --> 00:01:05.560
+SuperChat renders Markdown, math, and even a Mermaid diagram, all in one answer.
 
-00:00:42.000 --> 00:00:48.000
-They each pick a name and connect their own terminal in SuperChat.
+00:01:06.150 --> 00:01:09.110
+Want to run your own chat server?
 
-00:00:48.000 --> 00:00:51.600
-Alice sends Bob the five-minute invitation privately.
+00:01:09.320 --> 00:01:11.800
+One command opens a private room.
 
-00:00:51.600 --> 00:00:54.000
-He pastes it at the prompt.
+00:01:12.280 --> 00:01:16.030
+In anonymous mode, pick a name and start chatting.
 
-00:00:54.000 --> 00:00:56.300
-Bob checks who can connect.
+00:01:16.280 --> 00:01:22.570
+Or use OpenID Connect to verify everyone on your server, including invited guests.
 
-00:00:56.300 --> 00:01:00.000
-They compare fingerprints on a call before they both say yes.
+00:01:23.120 --> 00:01:27.770
+A browser guest visits your server. A partner server keeps its own copy.
 
-00:01:00.000 --> 00:01:02.400
-Now each computer keeps a copy.
+00:01:28.020 --> 00:01:32.300
+In either sign-in mode, the servers still sign every event.
 
-00:01:02.400 --> 00:01:06.000
-Even edits and reconfirmations travel between them.
+00:01:32.580 --> 00:01:37.180
+To verify everyone’s identity, both servers must require sign-in.
 
-00:01:06.000 --> 00:01:08.500
-Here’s the part for developers.
-
-00:01:08.500 --> 00:01:11.000
-Keep your accounts and database.
-
-00:01:11.000 --> 00:01:14.000
-Mount the Matrix server in your app.
-
-00:01:14.000 --> 00:01:19.600
-Add fully functional chat to your own TypeScript or JavaScript app,
-
-00:01:19.600 --> 00:01:23.900
-and federate the rooms you choose.
+00:01:37.540 --> 00:01:41.760
+Embed chat in your app, and federate the rooms you choose.
