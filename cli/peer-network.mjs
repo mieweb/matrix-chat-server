@@ -134,7 +134,18 @@ export async function peerNetwork({
     routes,
     unavailable,
     online,
-    async handle(request) {
+    canRetryInvite(link) {
+      const name = link.remote.serverName
+      return (
+        link.role === 'host' &&
+        link.inviting &&
+        codes.match(link.local) &&
+        routes.has(name) &&
+        !store.paused(name) &&
+        !store.revoked(name)
+      )
+    },
+    async handle(request, isCurrent) {
       const deny = () => new Response(null, { status: 404 })
       const path = new URL(request.url).pathname
       if (isRoster(path))
@@ -149,6 +160,8 @@ export async function peerNetwork({
         return server.handle(request)
       }
       const op = await roomRequest(request)
+      // The body may have stalled while a roster replacement retired its sender.
+      if (!isCurrent()) return deny()
       const scope = rooms.get(op?.roomId)
       if (
         !scope ||

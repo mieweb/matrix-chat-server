@@ -244,6 +244,7 @@ async function joinedRooms(t, count, autoRetry = false) {
     autoRetry,
     onRoom() {},
     makeServer: () => ({
+      handle: async () => new Response(null, { status: 204 }),
       federation: {
         ready: async () => {},
         pending: async () => 1,
@@ -258,6 +259,34 @@ async function joinedRooms(t, count, autoRetry = false) {
   })
   return { host, owner, other, links, room, pairing, sent }
 }
+
+test('a delayed PUT cannot reach Matrix through pins retired while reading its body', async (t) => {
+  const { host, other, links, pairing } = await joinedRooms(t, 1)
+  const [{ roomId, local }] = links.load()
+  const body = JSON.stringify({
+    origin: other.serverName,
+    pdus: [{ room_id: roomId, sender: other.userId }],
+  })
+  const send = (body) =>
+    pairing.handle(
+      new Request(local.endpoint + '/_matrix/federation/v1/send/test', {
+        method: 'PUT',
+        body,
+        duplex: 'half',
+      }),
+    )
+  assert.equal((await send(body)).status, 204)
+  const stream = new TransformStream()
+  const writer = stream.writable.getWriter()
+  const delayed = send(stream.readable)
+  await writer.write(Buffer.from(body))
+  host.roster = async () => [retired(other)]
+  await pairing.command('retry')
+  await t.waitFor(() => assert.ok(links.load()[0].contacts[0].retired))
+  await writer.close()
+  assert.equal((await delayed).status, 404)
+  assert.equal((await send(body)).status, 404)
+})
 
 test(
   'four slow rosters leave healthy traffic, local commands and shutdown available',

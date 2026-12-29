@@ -173,6 +173,30 @@ test('a countersigned Matrix invitation survives a restart after the pairing cod
   assert.deepEqual((await b.api('joined_rooms')).joined_rooms, [roomId])
 })
 
+test('a lost invite acknowledgement recovers the same room after expiry and restart', async (t) => {
+  const a = await install(t, 'alice'),
+    b = await install(t, 'bob')
+  const { offer, fingerprint, roomId } = await prepare(a, b)
+  await b.command('approve', { fingerprint })
+  b.lose = '/invite/'
+  await a.command('approve', { fingerprint })
+  assert.equal(b.lose, null)
+  const invites = await b.pairing.server.federation.rooms.membership.invites(b.userId)
+  assert.deepEqual(invites.map((invite) => invite.room_id), [roomId])
+  t.mock.method(Date, 'now', () => offer.expires + 1)
+  await a.restart()
+  await b.restart()
+  // Recovery can only retry the invitation until the guest countersigns it.
+  assert.equal(
+    (await a.pairing.handle(new Request(a.endpoint + '/_matrix/key/v2/server'))).status,
+    404,
+  )
+  await a.command('retry')
+  assert.equal((await b.command('retry')).state, 'linked')
+  assert.equal((await a.command('retry')).state, 'linked')
+  assert.deepEqual((await b.api('joined_rooms')).joined_rooms, [roomId])
+})
+
 test('two SQLite profiles recover a lost join, preserve split replies and exchange author-only confirmations', async (t) => {
   const a = await install(t, 'alice'),
     b = await install(t, 'bob')

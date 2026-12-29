@@ -118,8 +118,8 @@ export async function createPairing({
                 invite.sender === remote.userId &&
                 invite.state_key === local.userId,
             )
-      if (approved) update(link, { trusted: true })
-      else await replace(link)
+      if (approved) update(link, { trusted: true, inviting: false })
+      else if (!link.inviting) await replace(link)
     }
   }
   await resolveExpiry()
@@ -415,7 +415,7 @@ export async function createPairing({
   async function synchronize(link, force) {
     const { role, roomId, local, remote } = link
     if (link.removed) return
-    const online = scope(link).online(remote.serverName)
+    const online = scope(link).online(remote.serverName) || network.canRetryInvite(link)
     if (!online && !link.contacts?.length) return
     let room = await storage.readRoom(roomId)
     if (link.joined && room && link.contacts?.length)
@@ -425,8 +425,11 @@ export async function createPairing({
     if (!link.joined) {
       const members = scope(link).server.federation.rooms.membership
       if (role === 'host' && !['invite', 'join'].includes(stateOf(remote))) {
+        // The guest can commit its countersignature even if the reply is lost.
+        // Preserve this room for retries without granting general peer access.
+        if (!link.inviting) update(link, { inviting: true })
         await members.invite(roomId, local.userId, remote.userId)
-        update(link, { trusted: true })
+        update(link, { trusted: true, inviting: false })
         return
       }
       if (role === 'guest' && stateOf(local) !== 'join') {
@@ -629,7 +632,9 @@ export async function createPairing({
         break
       }
       case 'retry':
-        requirePair([...network.routes.keys()].some(network.online))
+        requirePair(
+          [...network.routes.keys()].some(network.online) || links.some(network.canRetryInvite),
+        )
         await deliver(true)
         break
       case 'status':
@@ -698,7 +703,8 @@ export async function createPairing({
         )
       }
       try {
-        return await network.handle(request)
+        const active = network
+        return await active.handle(request, () => !stopped && network === active)
       } catch {
         return denied()
       }
