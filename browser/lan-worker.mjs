@@ -105,6 +105,9 @@ const text = (body) => ({ msgtype: 'm.text', body })
 const send = (body, type = 'm.room.message') =>
   api(room + '/send/' + type + '/' + randomUUID(), session.access_token, body, 'PUT')
 switch (action) {
+  case 'direct':
+    await send(text('Direct from Pat while Alex is offline'))
+    break
   case 'ask':
     await send(text('Coffee?'))
     break

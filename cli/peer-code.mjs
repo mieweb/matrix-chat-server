@@ -107,13 +107,14 @@ export function pairingCodes({ serverName, endpoint, tlsCert, signer }) {
     }
   }
   const nonce = () => randomBytes(24).toString('base64url')
-  function offer(actor, roomId, roomName) {
+  function offer(actor, roomId, roomName, introductions = false) {
     checkRoomName(roomName)
     const body = {
       version: protocol,
       kind: 'offer',
       actor,
       roomId,
+      ...(introductions && { introductions: true }),
       ...(roomName !== undefined && { roomName }),
       nonce: nonce(),
       expires: Date.now() + lifetime,
@@ -123,6 +124,7 @@ export function pairingCodes({ serverName, endpoint, tlsCert, signer }) {
   function answer(actor, code) {
     const offer = read(code, 'offer')
     checkRoomName(offer.roomName)
+    check(offer.introductions === undefined || (offer.introductions === true && !!offer.roomName))
     check(
       typeof offer.roomId === 'string' &&
         /^![\w-]{24}:/.test(offer.roomId) &&
@@ -135,15 +137,19 @@ export function pairingCodes({ serverName, endpoint, tlsCert, signer }) {
       nonce: nonce(),
       expires: offer.expires,
       offer: digest(offer),
+      ...(offer.introductions && { introductions: true }),
     }
     return { offer, body, code: encode(body) }
   }
   function accept(offer, code) {
     const answer = read(code, 'answer')
+    check(answer.introductions === offer.introductions)
     check(answer.offer === digest(offer) && answer.expires === offer.expires)
     return answer
   }
   return {
+    endpoint,
+    serverName,
     local,
     offer,
     answer,

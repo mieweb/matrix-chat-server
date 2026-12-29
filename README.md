@@ -113,9 +113,9 @@ After `npm ci`, run `sh test/with-document-dbs.sh --native` to [share a room bet
 
 Before upgrading, [pin the address of each private peer](docs/network-policy.md) and review [federation request limits, signing keys and offline restore](docs/federation-security.md).
 
-## Run a standalone SuperChat room with mxchat
+## Host and join SuperChat rooms with mxchat
 
-[Build and install the private launcher](docs/launcher.md) with Node 24 or later. Run `mxchat --anon` to chat on this computer. To share a room between two installations on a private network, run one command on each computer.
+[Build and install the private launcher](docs/launcher.md) with Node 24 or later. Run `mxchat --anon` to chat on this computer. One local server can host group conversations and join other people’s rooms on a private network. All your rooms share one SQLite database, `~/.mxchat/chat.sqlite`. Use `--data-dir PATH` to select a different profile.
 
 ```sh
 # Host
@@ -125,7 +125,9 @@ mxchat invite --anon --room design
 mxchat join --anon
 ```
 
-Paste the host’s invitation at the guest prompt. [Verify the connection together](docs/launcher-pairing.md) before approving it. Each server keeps its own copy of the shared room in `~/.mxchat/chat.sqlite`. Use `--data-dir PATH` to choose a different profile. For the offline walkthrough, run `mxchat --help federation`.
+Paste the invitation at the guest prompt. Review the address and [what the room owner can share](docs/launcher-pairing.md#invite-someone-to-keep-a-local-copy). Type `send`, then `allow` to accept introductions to current and future members of this room. Compare fingerprints over a trusted channel before both typing `yes`.
+
+After the first guest joins, the owner can run `mxchat invite --room design` again in a second terminal for the next person. Each guest gets a separate invitation and a local copy of the room’s history. Run `mxchat join` again to accept another room’s invitation on the same server. Membership stays separate for each room. See the [three-person example](docs/launcher-pairing.md#add-a-third-person-and-a-second-room) or run `mxchat --help federation` offline.
 
 ## Run the Fastify example
 

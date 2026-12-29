@@ -311,7 +311,10 @@ test('the stored device deadline and returned lifetime include room setup time',
   assert.ok(renewed.expires_in_ms > 0 && renewed.expires_in_ms < 1000)
 })
 
-for (const [path, method] of [['/api/people', 'people']]) {
+for (const [path, method] of [
+  ['/api/people', 'people'],
+  ['/api/rooms', 'roomList'],
+]) {
   test('revoking a browser session fences a pending ' + path + ' read', async (t) => {
     const { host, profile, session, request, options } = await localRoom(t)
     const read = host[method]

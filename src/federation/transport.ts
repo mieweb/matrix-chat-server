@@ -21,6 +21,8 @@ export interface Peer {
   /** Pin one exact socket address. Required for private and loopback deployments. */
   address?: string
   ca?: string
+  /** Keep historical signatures verifiable. Never authenticate or contact this server. */
+  verifyOnly?: boolean
 }
 
 const unavailable = () => new MatrixError(502, 'M_UNKNOWN', 'Federation peer unavailable')
@@ -28,14 +30,18 @@ export const serverKeyPath = '/_matrix/key/v2/server'
 
 /** Only configured endpoints can be contacted. No user-derived hosts or paths. */
 export function connection(origin: string, signer: Signer, peer: Peer) {
-  const { serverName: destination, keyId, publicKey, ca } = peer
+  const { serverName: destination, keyId, publicKey, ca, verifyOnly = false } = peer
   assertServerName(destination)
-  if (destination === origin || !validKeyId(keyId) || !validPublicKey(publicKey))
-    throw new Error('Invalid federation peer')
-  const { endpoint, lookup } = federationEndpoint(
-    peer.baseUrl ?? 'https://' + destination,
-    peer.address,
+  if (
+    destination === origin ||
+    !validKeyId(keyId) ||
+    !validPublicKey(publicKey) ||
+    typeof verifyOnly !== 'boolean'
   )
+    throw new Error('Invalid federation peer')
+  const route = verifyOnly
+    ? undefined
+    : federationEndpoint(peer.baseUrl ?? 'https://' + destination, peer.address)
 
   async function getResponse(
     uri: string,
@@ -43,6 +49,8 @@ export function connection(origin: string, signer: Signer, peer: Peer) {
     content?: object,
     method = content ? 'PUT' : 'GET',
   ) {
+    if (!route) throw new MatrixError(403, 'M_FORBIDDEN', 'Federation access denied')
+    const { endpoint, lookup } = route
     const maxBytes = /^\/_matrix\/federation\/(v1\/backfill|v2\/send_join)\//.test(uri)
       ? 1024 * 1024
       : 65536
@@ -116,5 +124,5 @@ export function connection(origin: string, signer: Signer, peer: Peer) {
     const header = authorization({ origin, destination, method, uri, content }, signer)
     return getResponse(uri, header, content, method)
   }
-  return { keyId, publicKey, verifyPeer, signed }
+  return { keyId, publicKey, verifyOnly, verifyPeer, signed }
 }

@@ -34,12 +34,25 @@ export async function openRoom(profile, options) {
   }
   const local = makeServer(false)
   const active = () => options.pairing?.server ?? local
-  db.exec(`CREATE TABLE IF NOT EXISTS shared_rooms (
-    id TEXT PRIMARY KEY, name TEXT, participant TEXT, peer TEXT, label TEXT
+  db.exec(`CREATE TABLE IF NOT EXISTS launcher_rooms (
+    id TEXT, name TEXT NOT NULL, participant TEXT, PRIMARY KEY(id,participant)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS launcher_names (
+    room TEXT, peer TEXT, label TEXT, PRIMARY KEY(room,peer)
   ) STRICT`)
-  const saveShared = db.prepare('INSERT OR REPLACE INTO shared_rooms VALUES (?,?,?,?,?)')
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shared_rooms'").get()) {
+    db.exec(`BEGIN IMMEDIATE;
+      INSERT OR IGNORE INTO launcher_rooms SELECT id,name,participant FROM shared_rooms;
+      INSERT OR IGNORE INTO launcher_names SELECT id,peer,label FROM shared_rooms WHERE peer IS NOT NULL;
+      DROP TABLE shared_rooms;
+      COMMIT`)
+  }
   function onRoom({ id, name, userId, peerId, peerName }) {
-    saveShared.run(id, name, userId, peerId, peerName)
+    db.prepare(
+      'INSERT INTO launcher_rooms VALUES (?,?,?) ON CONFLICT(id,participant) DO UPDATE SET name=excluded.name',
+    ).run(id, name, userId)
+    if (peerId)
+      db.prepare('INSERT OR REPLACE INTO launcher_names VALUES (?,?,?)').run(id, peerId, peerName)
   }
   async function visibleRooms(token, user) {
     const { joined_rooms } = await matrix(token, 'GET', 'joined_rooms')
@@ -51,10 +64,10 @@ export async function openRoom(profile, options) {
         .all(room.id)
         .filter((entry) => joined.has(entry.id)),
       ...db
-        .prepare('SELECT id, name FROM shared_rooms WHERE participant=?')
+        .prepare('SELECT id, name FROM launcher_rooms WHERE participant=? ORDER BY rowid')
         .all(user)
         .filter((entry) => joined.has(entry.id))
-        .map((entry) => ({ ...entry, shared: true })),
+        .map((entry) => ({ ...entry, shared: true, owner: options.pairing?.owner(entry.id) })),
     ]
   }
   async function roomList(request) {
@@ -127,7 +140,7 @@ export async function openRoom(profile, options) {
         name: id.endsWith(':' + serverName)
           ? (account.get(id.slice(1, id.indexOf(':')))?.name ?? id)
           : (options.pairing?.peerName(roomId, id) ??
-            db.prepare('SELECT label FROM shared_rooms WHERE id=? AND peer=?').get(roomId, id)
+            db.prepare('SELECT label FROM launcher_names WHERE room=? AND peer=?').get(roomId, id)
               ?.label ??
             id),
       }))

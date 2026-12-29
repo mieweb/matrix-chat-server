@@ -1,0 +1,320 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { readdirSync } from 'node:fs'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { isDeepStrictEqual, promisify } from 'node:util'
+import { acceptInvitation, binary, folder, interactive, start } from './launcher.mjs'
+
+async function eventually(read, expected) {
+  const deadline = Date.now() + 20000
+  let actual
+  do {
+    actual = await read()
+    if (isDeepStrictEqual(actual, expected)) return
+    await delay(200)
+  } while (Date.now() < deadline)
+  assert.deepEqual(actual, expected)
+}
+
+async function installation(t, name) {
+  const dir = folder(t)
+  const profile = ['--data-dir', dir]
+  const launch = (port) =>
+    start(
+      t,
+      ...profile,
+      '--anon',
+      '--port',
+      '0',
+      '--peer-only',
+      '--address',
+      '127.0.0.1',
+      '--lan-port',
+      port,
+    )
+  let app = await launch('0')
+  const port = () => /^Peer URL  https:\/\/127\.0\.0\.1:(\d+)/m.exec(app.output)[1]
+  const invoke = async (args, input) => {
+    const task = promisify(execFile)(process.execPath, [binary, ...args, ...profile], {
+      timeout: 30000,
+    })
+    if (input) task.child.stdin.end(input + '\n')
+    return (await task).stdout
+  }
+  const cli = (...args) => invoke(args)
+  let session = await app.session({ name })
+  const code = /Connect terminal[^\n]*?([a-f0-9]{12})/.exec(await cli('attach'))[1]
+  assert.equal((await app.request('/api/terminal', { code }, session.credential)).status, 200)
+
+  const get = (path) => app.request(path, undefined, session.access_token)
+  const path = (id) => '/_matrix/client/v3/rooms/' + encodeURIComponent(id)
+  const page = (id) => get(path(id) + '/messages?dir=f&limit=100')
+  return {
+    cli,
+    paste: async (action, input) => JSON.parse(await invoke([action], input)),
+    user: session.user_id,
+    server: session.user_id.split(':')[1],
+    prompt: (action, ...args) => interactive(t, action, ...profile, ...args),
+    async restart({ move = false } = {}) {
+      const previous = port()
+      await app.stop()
+      app = await launch(move ? '0' : previous)
+      if (move && port() === previous) {
+        await app.stop()
+        app = await launch('0')
+      }
+      if (move) assert.notEqual(port(), previous)
+      const restored = await app.session({}, session.credential)
+      assert.equal(restored.user_id, session.user_id)
+      session = restored
+    },
+    async stop() {
+      await app.stop()
+      assert.deepEqual(
+        readdirSync(dir).filter((file) => file.endsWith('.sqlite')),
+        ['chat.sqlite'],
+      )
+    },
+    async rooms(...ids) {
+      await eventually(async () => {
+        const result = await get('/api/rooms')
+        assert.equal(result.status, 200)
+        return result.rooms
+          .filter((room) => room.shared)
+          .map((room) => room.id)
+          .sort()
+      }, ids.sort())
+    },
+    async denied(id) {
+      const { status } = await page(id)
+      assert.ok(status === 403 || status === 404, 'Unjoined room returned HTTP ' + status)
+    },
+    async people(id) {
+      const result = await get('/api/people?roomId=' + encodeURIComponent(id))
+      assert.equal(result.status, 200)
+      return result.people.map((person) => person.name).sort()
+    },
+    async editFirst(id, body) {
+      const first = (await page(id)).chunk.find((event) => event.type === 'm.room.message')
+      const result = await app.request(
+        path(id) + '/send/m.room.message/' + crypto.randomUUID(),
+        {
+          msgtype: 'm.text',
+          body: '* ' + body,
+          'm.new_content': { msgtype: 'm.text', body },
+          'm.relates_to': { rel_type: 'm.replace', event_id: first.event_id },
+        },
+        session.access_token,
+        'PUT',
+      )
+      assert.equal(result.status, 200)
+    },
+    async contents(id) {
+      const result = await page(id)
+      assert.equal(result.status, 200)
+      return result.chunk.filter((e) => e.type === 'm.room.message').map((e) => e.content.body)
+    },
+  }
+}
+
+async function share(host, guest, name, beforeJoin) {
+  const invite = await host.prompt('invite', '--room', name)
+  const offer = (await invite.wait(/Invitation  (mxchat:\/\/join#[\w-]+)\r?\n/))[1]
+  await beforeJoin?.()
+  const join = await guest.prompt('join')
+  const id = await acceptInvitation(invite, join, offer)
+  for (const command of [invite, join]) assert.equal((await command.done)[0], 0)
+  return id
+}
+
+test(
+  'one server joins two rooms and hosts a third with independent membership and delivery',
+  { timeout: 120000 },
+  async (t) => {
+    const [alice, bob, carol] = await Promise.all(
+      ['Alice', 'Bob', 'Carol'].map((name) => installation(t, name)),
+    )
+    try {
+      const design = await share(alice, bob, 'Design')
+      const ops = await share(alice, bob, 'Operations')
+      const travel = await share(bob, carol, 'Travel')
+      assert.equal(new Set([design, ops, travel]).size, 3)
+      await alice.rooms(design, ops)
+      await bob.rooms(design, ops, travel)
+      await carol.rooms(travel)
+      await alice.denied(travel)
+      await carol.denied(design)
+      await carol.denied(ops)
+
+      const states = async () => {
+        const { links } = JSON.parse(await bob.cli('status'))
+        return links.map((link) => [link.roomId, link.peer, link.member, link.state]).sort()
+      }
+      const expected = (state) =>
+        [
+          [design, alice.server, alice.user, state],
+          [ops, alice.server, alice.user, state],
+          [travel, carol.server, carol.user, 'linked'],
+        ].sort()
+      await assert.rejects(bob.cli('pause'))
+      await eventually(states, expected('linked'))
+      await bob.cli('pause', '--peer', alice.server)
+      await eventually(states, expected('paused'))
+      await bob.cli('talk', '--room', 'Design', 'Sketches')
+      await bob.cli('talk', '--room', 'Operations', 'Schedule')
+      await carol.cli('talk', '--room', 'Travel', 'Tickets')
+      await eventually(() => bob.contents(travel), ['Tickets'])
+      assert.deepEqual(await alice.contents(design), [])
+      assert.deepEqual(await alice.contents(ops), [])
+
+      // Keep both queues and the selected server's pause across a process restart.
+      await bob.restart()
+      await bob.rooms(design, ops, travel)
+      await eventually(states, expected('paused'))
+      await bob.cli('resume', '--peer', alice.server)
+      await eventually(() => alice.contents(design), ['Sketches'])
+      await eventually(() => alice.contents(ops), ['Schedule'])
+      assert.deepEqual(await bob.contents(travel), ['Tickets'])
+
+      await alice.cli('remove', '--room', 'Design', '--member', bob.user)
+      await bob.rooms(ops, travel)
+      await bob.denied(design)
+      await alice.cli('talk', '--room', 'Operations', 'Handoff')
+      await eventually(() => bob.contents(ops), ['Schedule', 'Handoff'])
+      await bob.cli('talk', '--room', 'Travel', 'Passports')
+      await eventually(() => carol.contents(travel), ['Tickets', 'Passports'])
+    } finally {
+      await Promise.all([alice.stop(), bob.stop(), carol.stop()])
+    }
+  },
+)
+
+test(
+  'two guests keep exchanging messages after the room owner stops and one guest restarts',
+  { timeout: 150000 },
+  async (t) => {
+    const peers = await Promise.all(['Alice', 'Bob', 'Carol'].map((name) => installation(t, name)))
+    const [alice, bob, carol] = peers
+    try {
+      const room = await share(alice, bob, 'Design', () =>
+        alice.cli('talk', '--room', 'Design', 'Initial design'),
+      )
+      const history = ['Initial design']
+      await eventually(() => bob.contents(room), history)
+      async function publish(sender, text, readers) {
+        await sender.cli('talk', '--room', 'Design', text)
+        history.push(text)
+        await Promise.all(readers.map((peer) => eventually(() => peer.contents(room), history)))
+      }
+      // The later join must verify a message signed by another guest in the backfill.
+      await publish(bob, 'First sketch', [alice, bob])
+      const privateRoom = await share(alice, bob, 'Operations')
+      await alice.cli('talk', '--room', 'Operations', 'Separate budget')
+      await eventually(() => bob.contents(privateRoom), ['Separate budget'])
+      assert.equal(await share(alice, carol, room), room)
+      await carol.rooms(room)
+      await carol.denied(privateRoom)
+      for (const peer of peers) {
+        await eventually(() => peer.people(room), ['Alice', 'Bob', 'Carol'])
+        await eventually(() => peer.contents(room), history)
+      }
+      await publish(carol, 'Second sketch', peers)
+
+      await alice.stop()
+      await publish(bob, 'Compare the sketches', [bob, carol])
+      await carol.restart()
+      await carol.rooms(room)
+      assert.deepEqual(await carol.contents(room), history)
+      await publish(carol, 'Use the first sketch', [bob, carol])
+
+      await alice.restart()
+      await eventually(() => alice.contents(room), history)
+      await alice.cli('remove', '--room', 'Design', '--member', bob.user)
+      await bob.rooms(privateRoom)
+      await bob.denied(room)
+      await eventually(() => carol.people(room), ['Alice', 'Carol'])
+      await publish(carol, 'Final design', [alice, carol])
+
+      // A new guest can verify Bob’s earlier signatures but cannot select
+      // him as a peer or read the other room he still shares with Alice.
+      const dave = await installation(t, 'Dave')
+      peers.push(dave)
+      assert.equal(await share(alice, dave, room), room)
+      await dave.rooms(room)
+      await dave.denied(privateRoom)
+      await assert.rejects(dave.cli('pause', '--peer', bob.server))
+      const active = [alice, carol, dave]
+      for (const peer of active) {
+        await eventually(() => peer.people(room), ['Alice', 'Carol', 'Dave'])
+        await eventually(() => peer.contents(room), history)
+      }
+      await alice.editFirst(room, 'Revised design')
+      history.push('* Revised design')
+      await eventually(() => dave.contents(room), history)
+      await publish(dave, 'Reviewed the revision', active)
+      await bob.denied(room)
+      assert.deepEqual(await bob.contents(privateRoom), ['Separate budget'])
+    } finally {
+      await Promise.all(peers.map((peer) => peer.stop()))
+    }
+  },
+)
+
+test(
+  'renewing a changed peer address once restores both rooms on the same servers',
+  { timeout: 90000 },
+  async (t) => {
+    const [alice, bob] = await Promise.all(['Alice', 'Bob'].map((name) => installation(t, name)))
+    try {
+      const design = await share(alice, bob, 'Design')
+      const ops = await share(alice, bob, 'Operations')
+      const ids = [design, ops].sort()
+      const links = async (peer) => JSON.parse(await peer.cli('status')).links
+      const previous = (await links(alice))[0].endpoint
+      await bob.restart({ move: true })
+      assert.deepEqual(
+        (await links(bob)).map((link) => link.state),
+        ['address-changed', 'address-changed'],
+      )
+      await alice.cli('talk', '--room', design, 'New drawing')
+      await alice.cli('talk', '--room', ops, 'New schedule')
+
+      // Approve the new address for the same signing key through one room.
+      // Keep both signed codes and the confirmation out of the argument list.
+      const offer = JSON.parse(await alice.cli('pair', '--room', design))
+      const answer = await bob.paste('connect', offer.code)
+      const agreed = await alice.paste('accept', answer.code)
+      assert.ok(agreed.fingerprint === answer.fingerprint)
+      assert.notEqual(agreed.endpoint, previous)
+      await bob.paste('approve', answer.fingerprint)
+      await alice.paste('approve', agreed.fingerprint)
+      await eventually(() => bob.contents(design), ['New drawing'])
+      await eventually(() => bob.contents(ops), ['New schedule'])
+
+      await bob.restart()
+      await alice.restart()
+      for (const peer of [alice, bob]) {
+        await peer.rooms(design, ops)
+        await eventually(
+          async () =>
+            (await links(peer))
+              .filter((link) => link.state === 'linked')
+              .map((link) => link.roomId)
+              .sort(),
+          ids,
+        )
+      }
+      assert.deepEqual(
+        (await links(alice)).map((link) => link.endpoint),
+        [agreed.endpoint, agreed.endpoint],
+      )
+      await bob.cli('talk', '--room', design, 'Approved')
+      await bob.cli('talk', '--room', ops, 'Confirmed')
+      await eventually(() => alice.contents(design), ['New drawing', 'Approved'])
+      await eventually(() => alice.contents(ops), ['New schedule', 'Confirmed'])
+    } finally {
+      await Promise.all([alice.stop(), bob.stop()])
+    }
+  },
+)

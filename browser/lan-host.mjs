@@ -151,6 +151,33 @@ try {
     ids.length,
     'identical, distinct event IDs including membership.',
   )
+
+  // After proving that this host cannot join uninvited, admit it to the
+  // existing room. Disconnect the owner and observe direct guest traffic.
+  third.worker('init', 'Pat')
+  const next = a.prompt('invite', '--room', room)
+  const secondOffer = (await next.wait(/Invitation  (mxchat:\/\/join#[\w-]+)\r?\n/))[1]
+  assert.equal(await acceptInvitation(next, third.prompt('join'), secondOffer), room)
+  async function waitForHistory(client, count) {
+    const deadline = Date.now() + 40000
+    do {
+      const events = JSON.parse(client.worker('history', room))
+      if (events.length === count) return events
+      await wait(400)
+    } while (Date.now() < deadline)
+    throw new Error('The shared histories did not converge.')
+  }
+  const joined = ids.length + 2
+  await waitForHistory(b, joined)
+  await waitForHistory(third, joined)
+  docker(['network', 'disconnect', net, a.id])
+  third.worker('direct', room)
+  const sent = await waitForHistory(b, joined + 1)
+  assert.deepEqual(await waitForHistory(third, joined + 1), sent)
+  console.log('Two guests exchanged a signed message while the room owner was disconnected.')
+  docker(['network', 'connect', '--ip', ip(2), net, a.id])
+  assert.deepEqual(await waitForHistory(a, joined + 1), sent)
+  console.log('All three hosts converged after the owner reconnected.', sent.length, 'event IDs.')
 } catch (error) {
   // Do not print pairing offers, token handoffs or raw subprocess replies.
   console.error(

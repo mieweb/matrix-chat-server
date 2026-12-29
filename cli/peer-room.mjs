@@ -1,4 +1,5 @@
 import { roomSetup } from '../dist/federation/room-graph.js'
+import { historyPath } from '../dist/federation/history.js'
 import { membershipPath } from '../dist/federation/membership.js'
 import { publicKey } from '../dist/federation/signing.js'
 import { roomStore } from '../dist/room-store.js'
@@ -29,43 +30,50 @@ export async function publishRoom(storage, room) {
   })
 }
 
-// Peer trust is narrower than the library's normal server-wide peer pin.
-// Matrix still verifies signatures, membership and causal authorization.
-export async function permitted(request, link) {
+// Select the room's verification keys before asking Matrix to authenticate
+// the request. Never let a transaction mix rooms or use another room's pins.
+export async function roomRequest(request) {
   const { pathname } = new URL(request.url)
-  const { roomId, local, remote, role } = link
   const change = membershipPath(request.method, pathname)
   if (change) {
-    if (change.id !== roomId) return false
-    if (change.action === 'invite') {
-      if (role !== 'guest' || link.joined) return false
-      const { event } = await payload(request.clone())
-      return event?.sender === remote.userId && event?.state_key === local.userId
-    }
-    if (role !== 'host') return false
-    if (request.method === 'GET') return change.ref === remote.userId
-    const event = await payload(request.clone())
-    return event.sender === remote.userId && event.state_key === remote.userId
+    const body = request.method === 'PUT' ? await payload(request.clone()) : undefined
+    return { roomId: change.id, change, body }
   }
-  if (request.method === 'GET') {
-    // Backfill and timestamp requests are additionally fenced by allowHistory.
-    return (
-      pathname === '/_matrix/key/v2/server' ||
-      /^\/_matrix\/federation\/v1\/(version$|backfill\/|timestamp_to_event\/)/.test(pathname)
-    )
+  const history = historyPath(request.method, pathname)
+  if (history) return { roomId: history.roomId, history: true }
+  if (request.method !== 'PUT' || !pathname.startsWith('/_matrix/federation/v1/send/')) return
+  const body = await payload(request.clone())
+  if (!Array.isArray(body.pdus) || !body.pdus.length) return
+  return { roomId: body.pdus[0]?.room_id, body }
+}
+
+export function permitted({ roomId, change, history, body }, links, actors, online) {
+  if (history) return true // The Matrix handler checks allowHistory with the authenticated origin.
+  if (change) {
+    return links.some(({ role, local, remote, joined }) => {
+      if (!online(remote.serverName)) return false
+      if (change.action === 'invite')
+        return (
+          role === 'guest' &&
+          !joined &&
+          body.event?.sender === remote.userId &&
+          body.event?.state_key === local.userId
+        )
+      if (role !== 'host') return false
+      return body
+        ? body.sender === remote.userId && body.state_key === remote.userId
+        : change.ref === remote.userId
+    })
   }
-  if (request.method !== 'PUT' || !pathname.startsWith('/_matrix/federation/v1/send/')) return false
-  const { pdus } = await payload(request.clone())
+  // Matrix binds body.origin to the signed request, verifies the author of
+  // each event and checks both causal and current membership.
   return (
-    Array.isArray(pdus) &&
-    pdus.length > 0 &&
-    pdus.every(
+    online(body.origin) &&
+    body.pdus.every(
       (pdu) =>
         pdu?.room_id === roomId &&
-        (pdu.sender === remote.userId || pdu.sender === local.userId) &&
-        (pdu.type !== 'm.room.member' ||
-          pdu.state_key === remote.userId ||
-          pdu.state_key === local.userId),
+        actors.has(pdu.sender) &&
+        (pdu.type !== 'm.room.member' || actors.has(pdu.state_key)),
     )
   )
 }

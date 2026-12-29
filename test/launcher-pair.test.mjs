@@ -321,3 +321,26 @@ test('the scheduled worker exchanges messages without manual retry or any browse
   assert.ok(a.paths.some((p) => p.includes('/send_join/')))
   assert.ok(b.paths.some((p) => p.includes('/v1/send/')))
 })
+
+test('the single-pair profile migration preserves the room, pause and original privacy terms', async (t) => {
+  const a = await install(t, 'alice'),
+    b = await install(t, 'bob')
+  const roomId = await link(a, b)
+  const { db } = a.profile
+  const legacy = JSON.parse(db.prepare('SELECT data FROM launcher_links').get().data)
+  delete legacy.introductions
+  delete legacy.contacts
+  legacy.paused = true
+  db.exec(
+    'CREATE TABLE launcher_pair (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT); DROP TABLE launcher_links',
+  )
+  db.prepare('INSERT INTO launcher_pair VALUES (1,?)').run(JSON.stringify(legacy))
+  await a.restart()
+  assert.equal((await a.command('status')).state, 'paused')
+  assert.equal((await a.command('resume')).roomId, roomId)
+  const migrated = JSON.parse(a.profile.db.prepare('SELECT data FROM launcher_links').get().data)
+  assert.ok(!migrated.introductions)
+  await send(a, roomId, text('After upgrade'))
+  await a.command('retry')
+  assert.equal((await view(b, roomId))[0].text, 'After upgrade')
+})

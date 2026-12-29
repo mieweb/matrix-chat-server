@@ -122,6 +122,8 @@ export async function acceptInvitation(host, guest, offer) {
   guest.write(offer)
   await guest.wait(/Type send/)
   guest.write('send')
+  await guest.wait(/Type allow/)
+  guest.write('allow')
   const fingerprint = /Fingerprint\s+([a-f0-9]{4}(?:-[a-f0-9]{4}){7})/
   const a = await host.wait(fingerprint)
   const b = await guest.wait(fingerprint)

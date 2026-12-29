@@ -69,7 +69,21 @@ export function terminal(profile, host, options) {
       return undefined
     }
   }
-  async function command({ action, name, room, message, id, input, network, auth, invitation }) {
+  async function command({
+    action,
+    name,
+    room,
+    message,
+    id,
+    input,
+    network,
+    auth,
+    invitation,
+    peer,
+    member,
+    selected,
+    introductions,
+  }) {
     if (action === 'peer-setup') {
       if (
         auth &&
@@ -105,6 +119,10 @@ export function terminal(profile, host, options) {
         fingerprint: input,
         roomName: room,
         invitation,
+        peer,
+        member,
+        selected,
+        introductions,
       })
       return JSON.stringify(result, null, 2)
     }
@@ -220,7 +238,7 @@ export async function runCommand(action, args) {
     parsed = parseArgs({
       args,
       allowPositionals: true,
-      options: { 'data-dir': text, name: text, room: text },
+      options: { 'data-dir': text, name: text, room: text, peer: text, member: text },
     })
   } catch {
     throw new UserError('Invalid command options.')
@@ -235,6 +253,8 @@ export async function runCommand(action, args) {
   const output = await ownerCommand(running, action, {
     input,
     room: values.room,
+    peer: values.peer,
+    member: values.member,
     name: values.name,
     message: positionals.join(' '),
     id: positionals[0],
