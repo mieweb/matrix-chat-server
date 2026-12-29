@@ -1,6 +1,40 @@
-# Matrix Chat Server
+# [![Matrix Chat Server](assets/matrix-chat-server.webp)](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@8f2e666a6bd36e8eed28b67adc2f4f7ec41b2c41/walkthrough/matrix-chat-server.mp4)
 
-**[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · [Hono + SQLite](https://superchat-hono.os.mieweb.org/matrix/) · [Fastify + MIE ChimeraDB](https://superchat-fastify.os.mieweb.org/matrix/) · [Meteor + MongoDB](https://superchat-meteor.os.mieweb.org/matrix/)
+**[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · **[Watch the 84-second demo](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@8f2e666a6bd36e8eed28b67adc2f4f7ec41b2c41/walkthrough/matrix-chat-server.mp4)** · [Embed chat in your app](#run-the-fastify-example)
+
+Add chat to your TypeScript or JavaScript app. Keep rooms on your own server or use Matrix federation to share selected rooms with other servers.
+
+## Try it now
+
+**In your browser**, [open the sandbox](https://superchat-lab.os.mieweb.org/matrix/) as Sam. Click **Edited** to see what Sam originally agreed to. [Try an edit across three servers](#what-did-sam-say-yes-to) without signing in. Use fictional messages only.
+
+**On two computers**, start with [the launcher source](https://github.com/mieweb/matrix-chat-server/tree/50cc7761085c72b6518f773ac447f952b7a7a8dd). [Build the private `mxchat` package](https://github.com/mieweb/matrix-chat-server/blob/50cc7761085c72b6518f773ac447f952b7a7a8dd/docs/launcher.md) once with Node.js 24 or later. Copy the `.tgz` file to both computers on the same private IPv4 network. Run these commands in the folder containing the file. The [video](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@8f2e666a6bd36e8eed28b67adc2f4f7ec41b2c41/walkthrough/matrix-chat-server.mp4#t=30) shows this step at 0:30.
+
+1. **Alice starts the room** on her computer.
+
+   ```sh
+   npx --offline --yes --package=./mxchat-0.1.0-alpha.0.tgz \
+     mxchat invite --anon --room design
+   ```
+
+   Alice chooses a name in SuperChat. If prompted, she enters her terminal code under **Room members → Connect terminal**. She keeps the server running and **privately sends Bob the printed `mxchat://join#…` invitation**. It expires in five minutes.
+
+2. **Bob joins** from his computer.
+
+   ```sh
+   npx --offline --yes --package=./mxchat-0.1.0-alpha.0.tgz \
+     mxchat join --anon
+   ```
+
+   Bob chooses a name, connects his own terminal if prompted and pastes Alice’s invitation at the prompt. He checks the room and address, types `send`, then types `allow` only if he trusts Alice to introduce his server to current and future members of this room.
+
+3. **Both verify the connection.** Alice and Bob compare all eight fingerprint groups in person or on a trusted call. If they match, both type `yes`. When they see `Linked`, they open `#design`. Each computer keeps a copy of the room’s full history.
+
+Alice asks “Coffee after standup?” Bob replies “Yes!” Alice edits the question to “Coffee at 6 a.m.?” Bob can open **Edited** and choose **Reconfirm**. Alice sees his confirmation on her computer.
+
+[Invite a third person or join another room](https://github.com/mieweb/matrix-chat-server/blob/50cc7761085c72b6518f773ac447f952b7a7a8dd/docs/launcher-pairing.md#add-a-third-person-and-a-second-room) · [Use the installed command](https://github.com/mieweb/matrix-chat-server/blob/50cc7761085c72b6518f773ac447f952b7a7a8dd/docs/launcher.md#take-the-room-offline) · [See the Fastify integration](https://cdn.jsdelivr.net/gh/mieweb/matrix-chat-server@8f2e666a6bd36e8eed28b67adc2f4f7ec41b2c41/walkthrough/matrix-chat-server.mp4#t=66)
+
+## What is Matrix Chat Server?
 
 **SuperChat displays the conversation. Matrix Chat Server hosts it.** You can embed either one in your application or use them together.
 
@@ -14,9 +48,11 @@ Use the built-in [Fastify plugin](#run-the-fastify-example) or pass web requests
 
 The current server pilot supports text messages, edits and reconfirmations. The [Pulse Chat proposal](#where-pulse-chat-fits) would let people watch a conversation as a video feed and reply at a specific frame.
 
-**No sign-in required. Use fictional data only.** Each sandbox starts a fresh workspace, which can take a few minutes to load. Anyone with an invitation can see every scenario and play any role. The link expires after 24 hours, but the history remains.
-
 ## What did Sam say yes to?
+
+**[Open the SuperChat sandbox](https://superchat-lab.os.mieweb.org/matrix/)** · [Hono + SQLite](https://superchat-hono.os.mieweb.org/matrix/) · [Fastify + MIE ChimeraDB](https://superchat-fastify.os.mieweb.org/matrix/) · [Meteor + MongoDB](https://superchat-meteor.os.mieweb.org/matrix/)
+
+**No sign-in required. Use fictional data only.** Each sandbox starts a fresh workspace, which can take a few minutes to load. Anyone with an invitation can see every scenario and play any role. The link expires after 24 hours, but the history remains.
 
 Alex asks the team to grab coffee after standup. Sam replies “Absolutely, I’m in!” Then Alex edits the question to ask for help faking a medical emergency. Riley opens the thread and wonders what Sam agreed to.
 
