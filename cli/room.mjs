@@ -43,12 +43,17 @@ export async function openRoom(profile, options) {
   }
   async function visibleRooms(token, user) {
     const { joined_rooms } = await matrix(token, 'GET', 'joined_rooms')
+    const joined = new Set(joined_rooms)
     return [
       room,
       ...db
+        .prepare('SELECT id, name FROM local_rooms WHERE id<>? ORDER BY rowid')
+        .all(room.id)
+        .filter((entry) => joined.has(entry.id)),
+      ...db
         .prepare('SELECT id, name FROM shared_rooms WHERE participant=?')
         .all(user)
-        .filter((entry) => joined_rooms.includes(entry.id))
+        .filter((entry) => joined.has(entry.id))
         .map((entry) => ({ ...entry, shared: true })),
     ]
   }

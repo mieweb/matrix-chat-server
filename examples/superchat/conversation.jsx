@@ -125,6 +125,7 @@ export function Conversation({
   readOnly = false,
   onConflict,
   onDraftChange,
+  onSendingChange,
   tools,
   notice,
   connectedLabel,
@@ -324,9 +325,14 @@ export function Conversation({
               }}
               onMessageSent={async (text) => {
                 const context = sending.current ?? draft.current ?? draftContext(messages)
-                if (!(await act(() => client.send(text, context)))) {
-                  draft.current ??= context
-                  throw new Error('Message not sent')
+                onSendingChange?.(true)
+                try {
+                  if (!(await act(() => client.send(text, context)))) {
+                    draft.current ??= context
+                    throw new Error('Message not sent')
+                  }
+                } finally {
+                  onSendingChange?.(false)
                 }
               }}
             />

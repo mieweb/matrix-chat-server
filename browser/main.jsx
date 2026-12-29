@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight,
@@ -264,8 +264,11 @@ function Chat({ session, info, signOut }) {
   const [rooms, setRooms] = useState(session.rooms)
   const [room, setRoom] = useState(initial || session.room)
   const [members, setMembers] = useState(room.id === session.room.id ? session.people : [])
+  const [sending, setSending] = useState(false)
   const hasDraft = useRef(false)
   const selected = useRef(false)
+  // SuperChat clears the composer optimistically, then restores failed sends.
+  const stayInRoom = useEffectEvent(() => selected.current || hasDraft.current || sending)
 
   useEffect(() => {
     if (!info.pairing || info.guestOnly || initial) return
@@ -281,7 +284,7 @@ function Chat({ session, info, signOut }) {
         const target = invitedRoom(result)
         if (target) {
           setRooms(result.rooms)
-          if (selected.current || hasDraft.current) return
+          if (stayInRoom()) return
           if (!document.querySelector('dialog[open]')) {
             setMembers([])
             setRoom(target)
@@ -328,6 +331,7 @@ function Chat({ session, info, signOut }) {
           <select
             aria-label="Room"
             value={room.id}
+            disabled={sending}
             onChange={(event) => {
               selected.current = true
               setMembers([])
@@ -360,6 +364,7 @@ function Chat({ session, info, signOut }) {
         <Conversation
           key={room.id}
           compact
+          onSendingChange={setSending}
           onDraftChange={(text) => {
             hasDraft.current = !!text
           }}

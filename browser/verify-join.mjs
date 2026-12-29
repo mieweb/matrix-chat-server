@@ -74,6 +74,15 @@ test(
     const draft = await guest.page.context().newPage()
     await draft.goto(guest.cli.origin)
     await composer(draft).fill('Private note in progress')
+    // A pending send clears the text box until SuperChat restores a failed draft.
+    const pending = await guest.page.context().newPage()
+    await pending.goto(guest.cli.origin)
+    const delivery = Promise.withResolvers()
+    await pending.route('**/_matrix/client/v3/rooms/*/send/**', (route) => delivery.resolve(route))
+    await composer(pending).fill('Private message awaiting delivery')
+    await button(pending, 'Send message').click()
+    const route = await delivery.promise
+    await expect(composer(pending)).toHaveValue('')
     await acceptInvitation(host.cli, guest.cli, offer)
     const page = guest.page
     await expect(
@@ -84,6 +93,14 @@ test(
     await expect(selector(draft)).toBeVisible()
     await expect(composer(draft)).toHaveValue('Private note in progress')
     await expect(messages(draft)).toHaveCount(0)
+    const draftRoom = await selector(draft).inputValue()
+    await expect(selector(pending)).toBeVisible()
+    await expect(selector(pending)).toHaveValue(draftRoom)
+    await expect(selector(pending)).toBeDisabled()
+    await route.fulfill({ status: 503, body: '{}' })
+    await expect(selector(pending)).toBeEnabled()
+    await expect(composer(pending)).toHaveValue('Private message awaiting delivery')
+    await expect(messages(host.page)).toHaveCount(1)
     await button(page, 'Room members').click()
     await expect(page.getByRole('listitem')).toHaveCount(2)
     await expect(page.getByRole('dialog')).toContainText('Alex')

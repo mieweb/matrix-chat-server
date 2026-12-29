@@ -115,16 +115,23 @@ async function main() {
     const running = runningServer(options.dataDir)
     if (running) {
       const { mode, issuer, clientId } = options
-      if (+options.requestedPort && +options.requestedPort !== +new URL(running.url).port)
-        throw new UserError('The running server uses a different --port.')
-      const peerUrl = await ownerCommand(running, 'peer-setup', {
-        network: options.networkArgs,
-        auth: options.reuse ? undefined : { mode, issuer, clientId },
-      }).catch((error) => {
+      let peerUrl
+      try {
+        const port = +(new URL(running.url).port || 80)
+        if (+options.requestedPort && +options.requestedPort !== port) {
+          // Verify ownership without enabling a listener on a mismatched server.
+          await ownerCommand(running, 'attached')
+          throw new UserError('The running server uses a different --port.')
+        }
+        peerUrl = await ownerCommand(running, 'peer-setup', {
+          network: options.networkArgs,
+          auth: options.reuse ? undefined : { mode, issuer, clientId },
+        })
+      } catch (error) {
         // A different profile may have inherited the crashed owner's port.
         // Startup still requires explicit sign-in settings and the SQLite lock.
         if (error.status !== 403 && error.status !== 503) throw error
-      })
+      }
       if (peerUrl) {
         console.log('Room URL  ' + running.url)
         console.log('Peer URL  ' + peerUrl + '/')

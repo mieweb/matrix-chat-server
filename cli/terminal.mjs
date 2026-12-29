@@ -250,7 +250,10 @@ export function runningServer(dataDir) {
     if (err.code === 'ENOENT') return
     throw new UserError('Cannot read the local server profile.')
   }
-  if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(running?.url) || !/^[\w-]{43}$/.test(running.owner))
+  if (
+    !/^http:\/\/127\.0\.0\.1(?::\d+)?\/$/.test(running?.url) ||
+    !/^[\w-]{43}$/.test(running.owner)
+  )
     throw new UserError('Invalid local server address.')
   return running
 }

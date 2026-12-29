@@ -41,8 +41,11 @@ export function routes(profile, host, options, guest = false) {
       const data = readFileSync(new URL('../dist/browser/' + file, import.meta.url))
       return new Response(data, { headers: { 'content-type': type } })
     }
-    if (!guest && method === 'GET' && pathname === '/api/rooms')
-      return Response.json(await host.roomList(request))
+    if (!guest && method === 'GET' && pathname === '/api/rooms') {
+      const result = await host.roomList(request)
+      host.access(request)
+      return Response.json(result)
+    }
     if (method === 'GET' && pathname === '/api/info')
       return Response.json({
         room: host.room,

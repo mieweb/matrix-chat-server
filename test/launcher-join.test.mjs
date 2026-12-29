@@ -143,15 +143,29 @@ test('a rejected stale owner hint can restart only an unlocked profile', async (
   const old = JSON.parse(readFileSync(file))
   const other = await start(t, ...settings(folder(t)))
   const stale = () => writeFileSync(file, JSON.stringify({ ...old, url: other.origin + '/' }))
-  stale()
   const run = (...args) =>
     promisify(execFile)(process.execPath, [binary, 'join', '--no-open', '--data-dir', dir, ...args])
+  await assert.rejects(
+    run('--anon', '--port', new URL(other.origin).port, ...network),
+    /running server uses a different --port/,
+  )
+  assert.equal((await app.request('/api/info')).pairing, false)
+  stale()
   await assert.rejects(run('--anon', '--port', '0', ...network), /Profile in use/)
   await app.stop()
   stale()
   await assert.rejects(run(), /specify --anon or --oidc/)
-  const restarted = await interactive(t, 'join', ...settings(dir), ...network)
-  assert.notEqual(restarted.origin, other.origin)
+  const restarted = await interactive(
+    t,
+    'join',
+    '--anon',
+    '--data-dir',
+    dir,
+    '--port',
+    new URL(app.origin).port,
+    ...network,
+  )
+  assert.equal(restarted.origin, app.origin)
   await restarted.wait(/Connect terminal/)
   assert.equal((await other.request('/api/info')).pairing, false)
 })

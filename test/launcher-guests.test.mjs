@@ -2,9 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { request } from 'node:https'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { invitations } from '../cli/terminal.mjs'
+import { invitations, runningServer } from '../cli/terminal.mjs'
 import { binary, folder, start } from './launcher.mjs'
 
 test('one-use invitations expire and can be revoked independently', async () => {
@@ -31,6 +31,39 @@ test('one-use invitations expire and can be revoked independently', async () => 
     /revoked/,
   )
   assert.throws(() => invites.check(cancelled.code), /revoked/)
+})
+
+test('the owner hint accepts the normalized HTTP port 80 URL only on loopback', (t) => {
+  const dir = folder(t)
+  const hint = (url) => {
+    writeFileSync(join(dir, 'running.json'), JSON.stringify({ url, owner: 'a'.repeat(43) }))
+    return runningServer(dir).url
+  }
+  assert.equal(hint('http://127.0.0.1/'), 'http://127.0.0.1/')
+  for (const url of ['https://127.0.0.1/', 'http://127.0.0.1.evil/', 'http://127.0.0.1/path'])
+    assert.throws(() => hint(url), /Invalid local server address/)
+})
+
+test('terminal room selection includes previous local memberships for this account only', async (t) => {
+  const dir = folder(t)
+  const settings = ['--data-dir', dir, '--anon', '--port', '0']
+  const command = (...args) =>
+    execFileSync(process.execPath, [binary, ...args, '--data-dir', dir], { encoding: 'utf8' })
+  const archive = await start(t, ...settings, '--room', 'archive')
+  command('attach', '--name', 'Alex')
+  const archived = await archive.session({ name: 'Alexandra' })
+  await archive.stop()
+  const app = await start(t, ...settings)
+  const other = await app.session({ name: 'Other' })
+  assert.deepEqual(command('rooms').trim().split('\n'), [
+    '#general  ' + other.room.id,
+    '#archive  ' + archived.room.id,
+  ])
+  assert.match(command('who', '--room', 'archive'), /Alexandra/)
+  assert.match(command('who', '--room', archived.room.id), /Alexandra/)
+  assert.doesNotMatch(command('who'), /Alexandra/)
+  command('attach', '--name', 'Sam')
+  assert.doesNotMatch(command('rooms'), /#archive/)
 })
 
 test('only local owner can grant an invited browser access, scoped to one room and origin', async (t) => {
