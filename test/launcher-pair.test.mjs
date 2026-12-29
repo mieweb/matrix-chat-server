@@ -182,7 +182,10 @@ test('a lost invite acknowledgement recovers the same room after expiry and rest
   await a.command('approve', { fingerprint })
   assert.equal(b.lose, null)
   const invites = await b.pairing.server.federation.rooms.membership.invites(b.userId)
-  assert.deepEqual(invites.map((invite) => invite.room_id), [roomId])
+  assert.deepEqual(
+    invites.map((invite) => invite.room_id),
+    [roomId],
+  )
   t.mock.method(Date, 'now', () => offer.expires + 1)
   await a.restart()
   await b.restart()
