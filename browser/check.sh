@@ -8,4 +8,4 @@ trap 'rm -rf "$work"' EXIT
 tarball="$PWD/matrix-chat-$(node -p "require('./package.json').version").tgz"
 (cd "$work" && npm install --offline --cache "$work/cache" --ignore-scripts --no-audit --no-fund "$tarball")
 export MATRIX_CHAT_BINARY="$work/node_modules/.bin/matrix-chat"
-node --test test/launcher.test.mjs browser/verify.mjs
+node --test test/launcher.test.mjs test/launcher-guests.test.mjs browser/verify.mjs browser/verify-guests.mjs

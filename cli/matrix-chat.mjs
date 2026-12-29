@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { networkOptions, credentials } from './network.mjs'
+import { runCommand, terminal } from './terminal.mjs'
 import { parseArgs } from 'node:util'
 import { spawn } from 'node:child_process'
 import { openProfile, label, UserError } from './profile.mjs'
@@ -8,7 +10,10 @@ import { listen, routes } from './http.mjs'
 const help = `matrix-chat --anon [--room general] [--port 8787] [--data-dir PATH | --temporary] [--no-open]
 
 Starts a private SQLite room at 127.0.0.1. Press Ctrl+C to stop.
-Use --port 0 for an available port. Temporary profiles are erased on exit.`
+Use --port 0 for an available port. Temporary profiles are erased on exit.
+Add --lan [--address IP] [--lan-port 8788] [--tls-cert FILE --tls-key FILE] to invite guests.
+In another terminal use matrix-chat join [--name NAME], rooms, who, talk "text", share or revoke ID.
+Provide the same --data-dir PATH for a custom or temporary profile.`
 
 function parse() {
   const bool = { type: 'boolean' }
@@ -18,6 +23,11 @@ function parse() {
     args = parseArgs({
       options: {
         anon: bool,
+        lan: bool,
+        address: string,
+        'lan-port': string,
+        'tls-cert': string,
+        'tls-key': string,
         oidc: string,
         'client-id': string,
         room: string,
@@ -44,6 +54,7 @@ function parse() {
   const port = args.port ?? '8787'
   if (!/^\d{1,5}$/.test(port) || +port > 65535) throw new UserError('Invalid port.')
   return {
+    network: networkOptions(args),
     mode: 'anon',
     room: label(args.room ?? 'general', 'room name'),
     port: +port,
@@ -67,17 +78,33 @@ function openBrowser(url) {
 
 async function main() {
   process.umask(0o077)
+  const [action, ...args] = process.argv.slice(2)
+  if (action && !action.startsWith('-')) return runCommand(action, args)
   const options = parse()
   if (!options) return console.log(help)
   const profile = openProfile(options)
-  let local
+  let local, remote
   try {
     const host = await openRoom(profile, options)
+    host.terminal = terminal(profile, host, options)
+    if (options.network) {
+      const n = options.network
+      const { tls, fingerprint, certFile } = credentials(profile.path, n)
+      remote = await listen(n.port, routes(profile, host, options, true), n.address, tls)
+      options.guestOrigin = remote.origin
+      console.log('LAN URL   ' + remote.origin + '/')
+      console.log('TLS       ' + n.name + ' · SHA-256 ' + fingerprint)
+      console.log('Verify    ' + certFile + ' before sharing')
+    }
     local = await listen(options.port, routes(profile, host, options))
     const url = local.origin + '/'
     profile.started(url)
     console.log('Room URL  ' + url)
-    console.log('Room      ' + host.room.name + ' (this device only)')
+    console.log(
+      'Room      ' +
+        host.room.name +
+        (options.guestOrigin ? ' (invited guests)' : ' (this device only)'),
+    )
     console.log('Data      ' + profile.path)
     if (options.temporary)
       console.log('Temporary room. Messages, accounts and keys are erased on exit.')
@@ -87,6 +114,7 @@ async function main() {
       process.once('SIGTERM', resolve)
     })
   } finally {
+    await remote?.close()
     await local?.close()
     profile.close()
   }

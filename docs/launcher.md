@@ -32,3 +32,19 @@ The default room is `general`. Use `--port 0` to select a free port. The browser
 ## Reproduce the browser exercise
 
 With the same UI checkout and Playwright Chromium installed, run `sh browser/check.sh`. The script installs the tarball into an empty directory with an empty offline npm cache and runs two browser profiles with external page requests blocked. Set `MATRIX_CHAT_EVIDENCE` to a directory to save screenshots.
+
+## Use the terminal
+
+Leave the host running and open a second terminal on the same computer. Use the installed binary as `matrix-chat` below. Append `--data-dir PATH` to every command for a non-default profile, including the printed path of a temporary profile.
+
+1. Run `matrix-chat join`. Enter the two-minute code in **Room members → Connect terminal** in your local SuperChat browser. Enter only a code from your own terminal. This creates a separate device credential for the same account. In anonymous mode, `matrix-chat join --name Alex` creates a separate participant instead.
+2. Run `matrix-chat rooms` and `matrix-chat who` to see your rooms and their members. Membership can include people who are offline.
+3. Send a line with `matrix-chat talk "Coffee after standup?"`. It joins the conversation using the first question's current revision. The browser shows the result in real time. Use the browser for edits or reconfirmation.
+
+## Invite a browser on your LAN
+
+Start with `matrix-chat --anon --lan`. If more than one private IPv4 interface is available, select one explicitly with `--address 192.168.1.5` (substitute your LAN IP). The new HTTPS listener defaults to port 8788. Use `--lan-port` to change it. The host's own browser and all administrative commands stay on loopback.
+
+- For a certificate already trusted by the visitor, pass `--tls-cert chain.pem --tls-key private.key`. It must cover the selected IP. Otherwise OpenSSL creates a 90-day self-signed certificate specific to that IP in the private profile. On first use, transfer **only the public PEM** over a trusted channel. Compare its SHA-256 fingerprint with the host terminal in person, then configure trust for that exact certificate in the visitor's browser. If the browser cannot trust a leaf certificate, use a certificate issued by a CA the device already trusts. Never bypass browser verification. A changed address or certificate requires checking trust again.
+- Connect your terminal to the active room, then run `matrix-chat share`. Send the printed link privately. Anyone holding it can redeem it once within five minutes for their own device. It grants access to the room's **full earlier history**. The fragment is removed before the browser loads the conversation. Run the printed `matrix-chat revoke ID` command before redemption to invalidate a link. Stopping the host expires outstanding links.
+- The visitor installs no chat software. The host retains the history. Existing sessions can reconnect when the same host and room return. Revoking an unused invitation cannot erase a delivered copy or revoke a joined member. The room name is visible to anyone who can reach the LAN listener.
