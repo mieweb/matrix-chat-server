@@ -12,6 +12,8 @@ const local = 'http://127.0.0.1:3443'
 const lan = 'https://192.168.1.10:4433'
 const settings = { issuer, clientId, origins: [local, lan] }
 const pair = (cookie) => cookie.split(';')[0]
+const handoff = (response) =>
+  pair(response.headers.getSetCookie().find((c) => c.includes('Max-Age=60;')))
 function provider(t) {
   const mock = identityProvider(issuer)
   t.mock.method(globalThis, 'fetch', mock.respond)
@@ -115,6 +117,18 @@ test('OIDC one-time login expires within a minute, or sooner at ID token expiry'
   }
 })
 
+test('OIDC requires S256 when the issuer advertises PKCE methods', async (t) => {
+  const { mock } = await provider(t)()
+  for (const methods of [[], ['plain'], 'S256', null]) {
+    mock.metadata.code_challenge_methods_supported = methods
+    await assert.rejects(createOidc(settings), /Could not verify/)
+  }
+  delete mock.metadata.code_challenge_methods_supported
+  const api = await createOidc(settings)
+  const start = await api.start(local)
+  assert.equal(new URL(start.url).searchParams.get('code_challenge_method'), 'S256')
+})
+
 test('OIDC fails closed on insecure registration, mismatched discovery, insecure endpoints and outage', async (t) => {
   const { mock } = await provider(t)()
   await assert.rejects(createOidc({ ...settings, issuer: 'http://identity.example' }))
@@ -199,7 +213,7 @@ test(
     assert.equal(location.origin, origin)
     const login = new URLSearchParams(location.hash.slice(1)).get('login')
     assert.ok(login)
-    const cookie = pair(response.headers.get('set-cookie'))
+    const cookie = handoff(response)
     await denied(post('session', { login }))
     const session = await post('session', { login }, undefined, cookie)
     assert.equal(session.status, 200)
@@ -227,6 +241,62 @@ test(
       assert.ok(!app.output.includes(secret))
   },
 )
+
+test('two tabs can finish same-origin OIDC sign-ins independently and retire their cookies', async (t) => {
+  const dir = folder(t)
+  const { ca, issuer, mock } = await serveIssuer(t, dir)
+  const { origin } = await startWithEnv(
+    t,
+    { NODE_EXTRA_CA_CERTS: ca },
+    '--oidc',
+    issuer,
+    '--client-id',
+    clientId,
+    '--port',
+    '0',
+    '--temporary',
+  )
+  const jar = new Map()
+  async function request(url, body) {
+    const response = await fetch(url, {
+      redirect: 'manual',
+      method: body ? 'POST' : 'GET',
+      headers: { origin, cookie: [...jar.values()].join('; '), 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    for (const header of response.headers.getSetCookie()) {
+      const name = header.split('=')[0]
+      if (header.includes('Max-Age=0;')) assert.ok(jar.delete(name))
+      else jar.set(name, pair(header))
+    }
+    return response
+  }
+  const begin = async () => (await (await request(origin + '/api/oidc/start', {})).json()).url
+  const first = await begin()
+  const second = await begin()
+  assert.equal(jar.size, 2)
+  async function callback(url, sub) {
+    mock.claims.sub = sub
+    const response = await request(mock.authorize(url))
+    assert.equal(response.status, 303)
+    assert.equal(jar.size, 2)
+    const location = new URL(response.headers.get('location'), origin)
+    const login = new URLSearchParams(location.hash.slice(1)).get('login')
+    assert.ok(login)
+    return login
+  }
+  const a = await callback(first, 'a')
+  const b = await callback(second, 'b')
+  const redeem = async (login) => {
+    const response = await request(origin + '/api/session', { login })
+    assert.equal(response.status, 200)
+    return (await response.json()).user_id
+  }
+  const user = await redeem(b)
+  assert.equal(jar.size, 1)
+  assert.notEqual(await redeem(a), user)
+  assert.equal(jar.size, 0)
+})
 
 test('a short-lived OIDC session expires for both Matrix and renewal without logout', async (t) => {
   const dir = folder(t)
@@ -262,7 +332,7 @@ test('a short-lived OIDC session expires for both Matrix and renewal without log
   })
   const location = new URL(callback.headers.get('location'), app.origin)
   const login = new URLSearchParams(location.hash.slice(1)).get('login')
-  const response = await post('session', { login }, pair(callback.headers.get('set-cookie')))
+  const response = await post('session', { login }, handoff(callback))
   assert.equal(response.status, 200)
   const session = await response.json()
   const who = () =>

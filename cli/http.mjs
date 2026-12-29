@@ -15,7 +15,7 @@ const policy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 export function routes(profile, host, options, guest = false) {
-  return async (request, url) => {
+  return async (request, url, headers = new Headers()) => {
     const { pathname, searchParams } = url
     const { method } = request
     if (
@@ -55,21 +55,25 @@ export function routes(profile, host, options, guest = false) {
     }
     if (options.oidc && method === 'GET' && pathname === '/api/oidc/callback') {
       try {
-        const { login, cookie } = await options.oidc.callback(url, request.headers.get('cookie'))
-        return new Response(null, {
-          status: 303,
-          headers: { location: '/#login=' + login, 'set-cookie': cookie },
-        })
+        const { login, cookie } = await options.oidc.callback(
+          url,
+          request.headers.get('cookie'),
+          headers,
+        )
+        headers.set('location', '/#login=' + login)
+        headers.append('set-cookie', cookie)
       } catch {
         // Never reflect provider errors, authorization codes or guest invitations.
-        return new Response(null, { status: 303, headers: { location: '/#sign-in-failed' } })
+        headers.set('location', '/#sign-in-failed')
       }
+      return new Response(null, { status: 303, headers })
     }
     if (method === 'POST' && pathname === '/api/session') {
       const body = await payload(request)
       const principal =
-        body.login && options.oidc?.consume(body.login, url.origin, request.headers.get('cookie'))
-      return Response.json(await host.session(body, bearer(request), guest, principal))
+        body.login &&
+        options.oidc?.consume(body.login, url.origin, request.headers.get('cookie'), headers)
+      return Response.json(await host.session(body, bearer(request), guest, principal), { headers })
     }
     if (method === 'POST' && pathname === '/api/logout') {
       host.logout(bearer(request), guest)
@@ -107,6 +111,7 @@ export function routes(profile, host, options, guest = false) {
 export async function listen(port, route, address = '127.0.0.1', tls) {
   let origin
   const handler = async (req, res) => {
+    const headers = new Headers()
     const controller = new AbortController()
     res.once('close', () => controller.abort())
     try {
@@ -137,9 +142,10 @@ export async function listen(port, route, address = '127.0.0.1', tls) {
         ...(req.method !== 'GET' && { body: req, duplex: 'half' }),
         signal: controller.signal,
       })
-      const response = await route(request, url)
+      const response = await route(request, url, headers)
+      // Preserve separate Set-Cookie fields for retiring the flow and issuing the handoff.
+      res.setHeaders(response.headers)
       res.writeHead(response.status, {
-        ...Object.fromEntries(response.headers),
         'cache-control': 'no-store',
         'content-security-policy': policy,
         'x-content-type-options': 'nosniff',
@@ -149,6 +155,8 @@ export async function listen(port, route, address = '127.0.0.1', tls) {
       res.end(Buffer.from(await response.arrayBuffer()))
     } catch (error) {
       if (res.headersSent || res.destroyed) return res.destroy()
+      // A one-time login can be consumed before opening the room fails.
+      res.setHeaders(headers)
       const known = error instanceof UserError || error instanceof MatrixError
       const status = known ? error.status : 500
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
