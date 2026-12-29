@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
@@ -131,6 +133,59 @@ test(
     assert.equal((await wrong.done)[0], 1)
     await app.stop()
     await assert.rejects(cli('join'), /specify --anon or --oidc/)
+  },
+)
+
+test('a rejected stale owner hint can restart only an unlocked profile', async (t) => {
+  const dir = folder(t)
+  const file = join(dir, 'running.json')
+  const app = await start(t, ...settings(dir))
+  const old = JSON.parse(readFileSync(file))
+  const other = await start(t, ...settings(folder(t)))
+  const stale = () => writeFileSync(file, JSON.stringify({ ...old, url: other.origin + '/' }))
+  stale()
+  const run = (...args) =>
+    promisify(execFile)(process.execPath, [binary, 'join', '--no-open', '--data-dir', dir, ...args])
+  await assert.rejects(run('--anon', '--port', '0', ...network), /Profile in use/)
+  await app.stop()
+  stale()
+  await assert.rejects(run(), /specify --anon or --oidc/)
+  const restarted = await interactive(t, 'join', ...settings(dir), ...network)
+  assert.notEqual(restarted.origin, other.origin)
+  await restarted.wait(/Connect terminal/)
+  assert.equal((await other.request('/api/info')).pairing, false)
+})
+
+test(
+  'unsolicited approvals are discarded and consent requires one fresh line',
+  { timeout: 30000 },
+  async (t) => {
+    const host = await interactive(t, 'invite', ...settings(folder(t)), ...network)
+    await attach(host, 'Alex')
+    const invite = (await host.wait(offer))[1]
+    // While the owner waits for a guest, never bank a future approval.
+    host.write('yes')
+    const attempt = async () => {
+      const session = await interactive(t, 'join', ...settings(folder(t)), ...network)
+      await attach(session, 'Sam')
+      await session.wait(/Paste invitation:/)
+      session.write(invite)
+      await session.wait(/Type send/)
+      return session
+    }
+    for (const paste of ['send\nyes', '\x1b[200~send\x1b[201~']) {
+      const session = await attempt()
+      session.write(paste)
+      await session.wait(/Invitation cancelled/)
+      assert.equal((await session.done)[0], 1)
+    }
+    const session = await attempt()
+    session.write('send')
+    await host.wait(/Type yes only/)
+    host.write('no')
+    await host.wait(/Invitation cancelled/)
+    assert.equal((await host.done)[0], 1)
+    await session.stop()
   },
 )
 

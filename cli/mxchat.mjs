@@ -121,7 +121,9 @@ async function main() {
         network: options.networkArgs,
         auth: options.reuse ? undefined : { mode, issuer, clientId },
       }).catch((error) => {
-        if (error.status !== 503) throw error
+        // A different profile may have inherited the crashed owner's port.
+        // Startup still requires explicit sign-in settings and the SQLite lock.
+        if (error.status !== 403 && error.status !== 503) throw error
       })
       if (peerUrl) {
         console.log('Room URL  ' + running.url)

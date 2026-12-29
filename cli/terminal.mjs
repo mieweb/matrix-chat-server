@@ -273,6 +273,6 @@ export async function ownerCommand(running, action, fields = {}) {
     )
   })
   const data = await response.json()
-  if (!response.ok) throw new UserError(data.error)
+  if (!response.ok) throw new UserError(data.error, response.status)
   return data.output
 }
