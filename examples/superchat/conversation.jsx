@@ -124,6 +124,8 @@ export function Conversation({
   connect,
   readOnly = false,
   onConflict,
+  onDraftChange,
+  onSendingChange,
   tools,
   notice,
   connectedLabel,
@@ -311,6 +313,7 @@ export function Conversation({
               placeholder={placeholder}
               onDraftChange={(text) => {
                 draft.current = text ? (draft.current ?? draftContext(messages)) : null
+                onDraftChange?.(text)
               }}
               composerProps={{
                 onEdit: () => {
@@ -322,9 +325,14 @@ export function Conversation({
               }}
               onMessageSent={async (text) => {
                 const context = sending.current ?? draft.current ?? draftContext(messages)
-                if (!(await act(() => client.send(text, context)))) {
-                  draft.current ??= context
-                  throw new Error('Message not sent')
+                onSendingChange?.(true)
+                try {
+                  if (!(await act(() => client.send(text, context)))) {
+                    draft.current ??= context
+                    throw new Error('Message not sent')
+                  }
+                } finally {
+                  onSendingChange?.(false)
                 }
               }}
             />

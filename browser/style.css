@@ -288,7 +288,8 @@ body {
     display: none;
   }
   .private-chat select {
-    max-width: 33%;
+    min-width: 0;
+    max-width: 50%;
   }
 }
 

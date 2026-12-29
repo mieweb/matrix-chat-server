@@ -43,14 +43,29 @@ export async function openRoom(profile, options) {
   }
   async function visibleRooms(token, user) {
     const { joined_rooms } = await matrix(token, 'GET', 'joined_rooms')
+    const joined = new Set(joined_rooms)
     return [
       room,
       ...db
+        .prepare('SELECT id, name FROM local_rooms WHERE id<>? ORDER BY rowid')
+        .all(room.id)
+        .filter((entry) => joined.has(entry.id)),
+      ...db
         .prepare('SELECT id, name FROM shared_rooms WHERE participant=?')
         .all(user)
-        .filter((entry) => joined_rooms.includes(entry.id))
+        .filter((entry) => joined.has(entry.id))
         .map((entry) => ({ ...entry, shared: true })),
     ]
+  }
+  async function roomList(request) {
+    const token = access(request)
+    const { user_id } = await matrix(token, 'GET', 'account/whoami')
+    const rooms = await visibleRooms(token, user_id)
+    return { rooms, focus: focusFor(user_id, rooms) }
+  }
+  function focusFor(user, rooms) {
+    const focus = options.pairing?.focus(user)
+    return focus && rooms.some((r) => r.shared && r.id === focus) ? focus : undefined
   }
   const invites = invitations()
   db.exec(`CREATE TABLE IF NOT EXISTS guest_access (
@@ -111,8 +126,10 @@ export async function openRoom(profile, options) {
         id,
         name: id.endsWith(':' + serverName)
           ? (account.get(id.slice(1, id.indexOf(':')))?.name ?? id)
-          : (db.prepare('SELECT label FROM shared_rooms WHERE id=? AND peer=?').get(roomId, id)
-              ?.label ?? id),
+          : (options.pairing?.peerName(roomId, id) ??
+            db.prepare('SELECT label FROM shared_rooms WHERE id=? AND peer=?').get(roomId, id)
+              ?.label ??
+            id),
       }))
   }
   function lookup(credential, guest = false) {
@@ -222,7 +239,15 @@ export async function openRoom(profile, options) {
       lookup(credential, guest)
       const remaining = expires - Date.now()
       if (remaining <= 0) throw denied()
-      return { ...auth, expires_in_ms: remaining, credential, room, rooms, people: participants }
+      return {
+        ...auth,
+        expires_in_ms: remaining,
+        credential,
+        room,
+        rooms,
+        focus: guest ? undefined : focusFor(auth.user_id, rooms),
+        people: participants,
+      }
     } catch (error) {
       db.prepare('DELETE FROM devices WHERE token=?').run(hash)
       throw error
@@ -241,6 +266,11 @@ export async function openRoom(profile, options) {
     onRoom,
     guestServer,
     copySession,
+    roomList,
+    actor(credential) {
+      const { account: id } = lookup(credential)
+      return { userId: mxid(id), name: account.get(id).name }
+    },
     invites,
     matrix,
   }

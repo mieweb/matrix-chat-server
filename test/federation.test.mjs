@@ -89,6 +89,8 @@ test('native federation is opt-in and rejects unusable peers and unexpected sign
     null,
     {},
     { ...config, peers: [] },
+    { ...config, peers: [], rooms: true },
+    { ...config, peers: [], dynamicMembership: true },
     { ...config, peers: [peer, peer] },
     { ...config, deviceTypes: ['m.room.message'] },
   ])
@@ -119,6 +121,21 @@ test('native federation is opt-in and rejects unusable peers and unexpected sign
   )
   assert.equal(await first.federation.flush(there), 0)
   await assert.rejects(first.federation.queryProfile('@alice:unknown.test'), { status: 403 })
+})
+
+test('a new dynamic room can record local history without authorizing any network peer', async () => {
+  const chat = make(undefined, { signer: local, peers: [], rooms: true, dynamicMembership: true })
+  const sam = await chat.exchange('sam')
+  const room = await chat.federation.rooms.membership.create(sam.user_id)
+  await call(
+    chat,
+    client + 'rooms/' + encodeURIComponent(room) + '/send/m.room.message/first',
+    'Bearer ' + sam.access_token,
+    { msgtype: 'm.text', body: 'Before inviting anyone' },
+  )
+  assert.equal(await chat.federation.pending(), 0)
+  await signed(chat, query, undefined, 401)
+  await assert.rejects(chat.federation.queryProfile('@alex:' + there), { status: 403 })
 })
 
 test('only the authenticated peer sees fields explicitly shared by the host', async () => {

@@ -46,7 +46,7 @@ test(
         encoding: 'utf8',
         timeout: 10000,
       })
-    command('join', '--name', 'Alex')
+    command('attach', '--name', 'Alex')
     command('talk', 'Coffee after standup?')
     const invitation = command('share')
       .split('\n')
@@ -118,7 +118,7 @@ test(
     await register(replay, 'Alex')
     await expect(replay.getByRole('alert')).toContainText('new link')
     await expect(replay.getByRole('article')).toHaveCount(0)
-    const code = /[a-f0-9]{12}$/.exec(command('join').trim())?.[0]
+    const code = /[a-f0-9]{12}$/.exec(command('attach').trim())?.[0]
     assert.ok(code)
     await button(host, 'Room members').click()
     await button(host, 'Connect terminal').click()

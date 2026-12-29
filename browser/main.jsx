@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight,
@@ -146,7 +146,7 @@ function ConnectTerminal({ credential }) {
       setMessage('Approved. Return to your terminal to finish connecting.')
       setOpen(false)
     } catch {
-      setMessage('Check your code or run matrix-chat join for a new one.')
+      setMessage('Check your code or run mxchat attach for a new one.')
     } finally {
       input.value = ''
       setBusy(false)
@@ -167,8 +167,9 @@ function ConnectTerminal({ credential }) {
       {open && (
         <form onSubmit={connect}>
           <p>
-            Run <code>matrix-chat join</code> in your own terminal. This gives it access as you.
-            Never enter someone else’s code.
+            Enter the code from <code>mxchat invite</code>, <code>mxchat join</code> or{' '}
+            <code>mxchat attach</code> in your own terminal. This gives it access as you. Never
+            enter someone else’s code.
           </p>
           <label>
             One-time code
@@ -254,9 +255,54 @@ function Members({ people, self, signOut, anonymous, terminalCredential }) {
   )
 }
 
+function invitedRoom({ rooms, focus }) {
+  return rooms.find((item) => item.shared && item.id === focus)
+}
+
 function Chat({ session, info, signOut }) {
-  const [room, setRoom] = useState(session.room)
-  const [members, setMembers] = useState(session.people)
+  const initial = info.pairing && !info.guestOnly && invitedRoom(session)
+  const [rooms, setRooms] = useState(session.rooms)
+  const [room, setRoom] = useState(initial || session.room)
+  const [members, setMembers] = useState(room.id === session.room.id ? session.people : [])
+  const [sending, setSending] = useState(false)
+  const hasDraft = useRef(false)
+  const selected = useRef(false)
+  // SuperChat clears the composer optimistically, then restores failed sends.
+  const stayInRoom = useEffectEvent(() => selected.current || hasDraft.current || sending)
+
+  useEffect(() => {
+    if (!info.pairing || info.guestOnly || initial) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer
+    // Pairing can finish after the local browser has signed in. Only follow
+    // an invitation once, and never interrupt the user's choice or draft.
+    async function refresh() {
+      try {
+        const result = await request('rooms', { signal, token: await session.getToken() })
+        if (signal.aborted) return
+        const target = invitedRoom(result)
+        if (target) {
+          setRooms(result.rooms)
+          if (stayInRoom()) return
+          if (!document.querySelector('dialog[open]')) {
+            setMembers([])
+            setRoom(target)
+            return
+          }
+        }
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) return
+      }
+      if (!signal.aborted) timer = setTimeout(refresh, 2000)
+    }
+    refresh()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [session, initial, info.pairing, info.guestOnly])
+
   const connect = useCallback(
     async (signal) =>
       createClient(room.id, session, signal, {
@@ -281,18 +327,21 @@ function Chat({ session, info, signOut }) {
       <header>
         <Brand />
         <Scope info={info} shared={room.shared} />
-        {session.rooms.length > 1 && (
+        {rooms.length > 1 && (
           <select
             aria-label="Room"
             value={room.id}
+            disabled={sending}
             onChange={(event) => {
+              selected.current = true
               setMembers([])
-              setRoom(session.rooms.find((item) => item.id === event.target.value))
+              setRoom(rooms.find((item) => item.id === event.target.value))
             }}
           >
-            {session.rooms.map((item) => (
+            {rooms.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}
+                {item.shared ? ' (shared)' : ' (local)'}
               </option>
             ))}
           </select>
@@ -315,6 +364,10 @@ function Chat({ session, info, signOut }) {
         <Conversation
           key={room.id}
           compact
+          onSendingChange={setSending}
+          onDraftChange={(text) => {
+            hasDraft.current = !!text
+          }}
           connectedLabel={room.shared ? 'Local server connected' : undefined}
           room={{ id: room.id, title: '#' + room.name }}
           connect={connect}

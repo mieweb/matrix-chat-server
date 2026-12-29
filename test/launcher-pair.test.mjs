@@ -156,6 +156,23 @@ test('a signed proposal requires matching local approvals before either listener
   assert.deepEqual([a.paths.length, b.paths.length], [0, 0])
 })
 
+test('a countersigned Matrix invitation survives a restart after the pairing code expires', async (t) => {
+  const a = await install(t, 'alice'),
+    b = await install(t, 'bob')
+  const { offer, fingerprint, roomId } = await prepare(a, b)
+  await a.command('approve', { fingerprint })
+  await b.command('approve', { fingerprint })
+  // Commit the invitation on both servers, then stop before either launcher
+  // can record the completed exchange in its supervised peer record.
+  await a.pairing.server.federation.rooms.membership.invite(roomId, a.userId, b.userId)
+  t.mock.method(Date, 'now', () => offer.expires + 1)
+  await a.restart()
+  await b.restart()
+  assert.equal((await b.command('retry')).state, 'linked')
+  assert.equal((await a.command('retry')).state, 'linked')
+  assert.deepEqual((await b.api('joined_rooms')).joined_rooms, [roomId])
+})
+
 test('two SQLite profiles recover a lost join, preserve split replies and exchange author-only confirmations', async (t) => {
   const a = await install(t, 'alice'),
     b = await install(t, 'bob')

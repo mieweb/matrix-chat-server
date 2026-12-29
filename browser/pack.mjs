@@ -15,10 +15,10 @@ import { tmpdir } from 'node:os'
 import { sourceRevision, sourceUrl } from '../cli/help.mjs'
 
 const { version, engines, devDependencies } = JSON.parse(readFileSync('package.json'))
-const stage = mkdtempSync(join(tmpdir(), 'matrix-chat-pack-'))
+const stage = mkdtempSync(join(tmpdir(), 'mxchat-pack-'))
 try {
   const manifest = {
-    name: 'matrix-chat',
+    name: 'mxchat',
     version,
     engines,
     gitHead: sourceRevision(),
@@ -27,7 +27,7 @@ try {
     license: 'UNLICENSED',
     dependencies: { 'openid-client': devDependencies['openid-client'] },
     bundledDependencies: ['openid-client'],
-    bin: { 'matrix-chat': 'cli/matrix-chat.mjs' },
+    bin: { mxchat: 'cli/mxchat.mjs' },
   }
   // Sibling guides stay available offline. Only links out of docs/ need
   // the source checkout. Builds from a source archive lack Git metadata.
