@@ -197,6 +197,8 @@ test(
     }
     const session = await attempt()
     session.write('send')
+    await session.wait(/Type allow/)
+    session.write('allow')
     await host.wait(/Type yes only/)
     host.write('no')
     await host.wait(/Invitation cancelled/)
