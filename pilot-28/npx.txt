@@ -1,0 +1,3 @@
+PASS mxchat@0.1.0-alpha.0 via npx mxchat --anon
+Fresh cache, isolated SQLite profile, SuperChat HTML/JS/CSS and anonymous session OK.
+Registry requests: GET /mxchat, GET /mxchat, GET /mxchat/-/mxchat-0.1.0-alpha.0.tgz

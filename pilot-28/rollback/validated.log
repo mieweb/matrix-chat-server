@@ -1,0 +1,51 @@
+mongo:8 sha256:747773029b84309981a3624a1af64ffc8c4d792283cc0834f26fe01fc6d28b34
+ghcr.io/mieweb/chimeradb:0.1.0-11.8 sha256:9f0307c422bab2653d41f85af1279264c1586b3f68f782401c8b2516d697f498
+v24.18.0
+legacy 3f4613b7c9cf70c56530b32008e1c5ab8eccf3e2
+candidate f0edf483cffdb08367844cf8969983ee1133b962
+
+> @mieweb/matrix-chat-server@0.1.0-alpha.0 build
+> tsc -p tsconfig.json
+
+seed original legacy 15 events 1938834a0ae526f8 reconfirmed 6/6 partner checks
+seed -> before verified rows SQLite/ChimeraDB/MongoDB 4/4/4
+before -> upgrade verified rows SQLite/ChimeraDB/MongoDB 4/4/4
+  verified prior history 15 events 1938834a0ae526f8 reconfirmed
+upgrade original legacy 15 events 1938834a0ae526f8 reconfirmed 6/6 partner checks
+upgrade new per-event 14 events 1f9fdc2200d7a1f2 needs_review 6/6 partner checks
+upgrade -> after verified rows SQLite/ChimeraDB/MongoDB 22/22/22
+before -> rollback verified rows SQLite/ChimeraDB/MongoDB 4/4/4
+  verified prior history 15 events 1938834a0ae526f8 reconfirmed
+rollback original legacy 16 events c1580f732b464f99 reconfirmed 6/6 partner checks
+after -> restored verified rows SQLite/ChimeraDB/MongoDB 22/22/22
+  verified prior history 15 events 1938834a0ae526f8 reconfirmed
+restored original legacy 15 events 1938834a0ae526f8 reconfirmed 6/6 partner checks
+  verified prior history 14 events 1f9fdc2200d7a1f2 needs_review
+restored new per-event 15 events e34e883fd70a59ad reconfirmed 6/6 partner checks
+before -> conversion verified rows SQLite/ChimeraDB/MongoDB 4/4/4
+  verified prior history 15 events 1938834a0ae526f8 reconfirmed
+conversion original converted 15 events 1938834a0ae526f8 reconfirmed 6/6 partner checks
+PASS all three adapters, old-binary rollback, mixed-format restore and isolated offline conversion
+✔ a restore never enrolls a missing or replacement signer and rejects replay (3.954083ms)
+✔ SQLite restores the host signer, room history and pending delivery from a WAL snapshot (21.674541ms)
+✔ MongoDB restores the host signer, room history and pending delivery from a collection copy (193.322375ms)
+✔ MIE ChimeraDB restores the host signer, room history and pending delivery from a collection copy (507.128125ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 780.264083
+✔ offline SQLite restore checks the signer before recovering a redaction, revocation and queued edit notice (30.683958ms)
+✔ offline verification reads the existing binding without enrolling a missing signer (5.377792ms)
+✔ restore rejects the wrong server, signer, pin, corrupt binding and storage failure privately (0.846459ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 81.217125

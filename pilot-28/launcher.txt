@@ -1,0 +1,80 @@
+
+> @mieweb/matrix-chat-server@0.1.0-alpha.0 pack:chat
+> npm run build:chat && node browser/pack.mjs
+
+
+> @mieweb/matrix-chat-server@0.1.0-alpha.0 build:chat
+> npm run build && node browser/build.mjs
+
+
+> @mieweb/matrix-chat-server@0.1.0-alpha.0 build
+> tsc -p tsconfig.json
+
+mxchat-0.1.0-alpha.0.tgz
+
+added 1 package in 250ms
+✔ one-use browser guest over pinned TLS, local terminal approval and independent sessions (4047.491458ms)
+✔ invite and join open the same room automatically and keep a private draft in its own tab (12296.117292ms)
+✔ one browser joins three rooms, loses access to one and sees a three-server edit reconfirmed (26082.732583ms)
+✔ installed private mxchat includes SuperChat, CSS, browser and OIDC notices (1.400542ms)
+✔ OIDC browser sign-in, cookie handoff, message delivery and local sign-out (2368.129583ms)
+✔ a rejected Matrix token renews once and a revoked launcher returns to Join (990.038791ms)
+✔ paired SuperChat browsers preserve reply context across a split and restart (13646.100958ms)
+✔ Chromium receives an SDK edit and the SDK syncs the browser reconfirmation (2248.131917ms)
+✔ two offline browser profiles retain their own revisions and confirmations across restart (3154.195208ms)
+✔ one-use invitations expire and can be revoked independently (1.067125ms)
+✔ the owner hint accepts the normalized HTTP port 80 URL only on loopback (1.790208ms)
+✔ terminal room selection includes previous local memberships for this account only (747.96925ms)
+✔ only local owner can grant an invited browser access, scoped to one room and origin (792.404584ms)
+✔ short help comes from the manual and links to the installed guide (218.271291ms)
+✔ federation help prints the installed guide verbatim offline (104.54675ms)
+✔ local guide links resolve and checkout-only links use the packaged revision (1.719333ms)
+✔ unknown help topics exit without starting a room (52.515375ms)
+✔ join starts a server, copies only the invited room and delivers offline messages after restart (5314.899625ms)
+✔ invite reuses a running private server, preserves its sign-in mode and reopens a pending room (1323.70425ms)
+✔ a rejected stale owner hint can restart only an unlocked profile (558.034375ms)
+✔ unsolicited approvals are discarded and consent requires one fresh line (2684.727167ms)
+✔ pasting several lines cannot approve a join or let an old prompt cancel its replacement (1692.438916ms)
+✔ declining owner introductions sends no answer and leaves the host invitation open (1300.665125ms)
+✔ OIDC validates PKCE and browser binding, hands off once and separates identical display names (16.308292ms)
+✔ OIDC rejects unregistered origins, invalid callbacks, expired flows, foreign state and cookies before exchange (0.705834ms)
+✔ OIDC rejects invalid signatures, issuer, audience, authorized party, nonce, expiry, provider failures and replay (6.506792ms)
+✔ OIDC one-time login expires within a minute, or sooner at ID token expiry (1.897833ms)
+✔ OIDC requires S256 when the issuer advertises PKCE methods (0.8845ms)
+✔ OIDC fails closed on insecure registration, mismatched discovery, insecure endpoints and outage (0.476542ms)
+✔ launcher exchanges an OIDC login for one Matrix device, renews it and revokes all its tokens on logout (400.33525ms)
+✔ two tabs can finish same-origin OIDC sign-ins independently and retire their cookies (153.335917ms)
+✔ a short-lived OIDC session expires for both Matrix and renewal without logout (2978.098209ms)
+✔ concurrent first OIDC guest sign-ins share membership but receive separate devices (14.714875ms)
+✔ the default home and a custom data directory each use one independent database (224.358041ms)
+✔ a killed owner leaves durable data and a stale running file, but no live lock (44.172958ms)
+✔ an old launcher must release its profile before mxchat may use it (4.386459ms)
+✔ destructive CLI commands require an explicit target even with only one peer (4256.122334ms)
+✔ one server joins two rooms and hosts a third with independent membership and delivery (11849.760583ms)
+✔ two guests keep exchanging messages after the room owner stops and one guest restarts (27936.787125ms)
+✔ renewing a changed peer address once restores both rooms on the same servers (8849.363625ms)
+✔ a retired introduction cannot strand deliveries to the same peer in another room (12690.211458ms)
+✔ standalone Matrix SDK and SuperChat exchange a question and a contextual reply (332.036791ms)
+✔ mode, profile and listener conflicts fail closed, temporary exit removes all files (491.333541ms)
+✔ same-name participants retain separate permissions, revisions and confirmations across restarts (193.079375ms)
+✔ revoking a browser session also fences an outstanding sync (14.731666ms)
+✔ a pending write cannot commit after device logout (11.24275ms)
+✔ a pending write cannot commit after device expiry (9.295542ms)
+✔ journal publication rechecks device logout inside SQLite (10.31475ms)
+✔ journal publication rechecks device expiry inside SQLite (10.966ms)
+✔ journal publication rechecks device Matrix logout inside SQLite (9.412917ms)
+✔ filter creation checks the device at the SQLite insert (8.162625ms)
+✔ room setup blocks an expired device at the invite commit (9.342542ms)
+✔ room setup blocks an expired device at the join commit (9.799708ms)
+✔ renewal rechecks the credential after the final room lookup (7.708667ms)
+✔ the stored device deadline and returned lifetime include room setup time (8.244625ms)
+✔ revoking a browser session fences a pending /api/people read (9.004583ms)
+✔ revoking a browser session fences a pending /api/rooms read (7.9305ms)
+ℹ tests 57
+ℹ suites 0
+ℹ pass 57
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 87244.360375
