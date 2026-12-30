@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isAbsolute, join, resolve } from 'node:path'
 
 // Build from a trusted UI checkout. Only the compiled panel and CSS go to the guest.
-export async function buildPanel({ root, target, base, title, status }) {
+export async function buildPanel({ root, target, base, title, status, includeLicenses = false }) {
   const ui = process.env.MIEWEB_UI_PATH
   if (!ui || !isAbsolute(ui)) throw new Error('Set MIEWEB_UI_PATH to a trusted, built UI checkout')
   const requireUI = createRequire(join(ui, 'package.json'))
@@ -30,6 +30,7 @@ export async function buildPanel({ root, target, base, title, status }) {
     define: { 'process.env.NODE_ENV': '"production"' },
     build: {
       write: false,
+      license: includeLicenses && { fileName: 'licenses.md' },
       sourcemap: false,
       target: 'es2022',
       rollupOptions: {
@@ -39,7 +40,13 @@ export async function buildPanel({ root, target, base, title, status }) {
     },
   })
   await mkdir(target, { recursive: true })
-  for (const file of [assets].flat().flatMap((result) => result.output)) {
+  const files = [assets].flat().flatMap((result) => result.output)
+  if (includeLicenses) {
+    const report = files.find((file) => file.fileName === 'licenses.md')
+    if (!report?.source) throw new Error('Missing browser license report from Vite')
+    await writeFile(join(target, report.fileName), report.source)
+  }
+  for (const file of files) {
     if (file.type === 'chunk') await writeFile(join(target, file.fileName), file.code)
   }
   const styles = await readFile(join(ui, 'dist/styles.css'), 'utf8')

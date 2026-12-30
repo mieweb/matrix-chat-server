@@ -13,6 +13,12 @@ The browser opens on this computer. Pick a display name. Open the printed URL in
 
 To [host or join a group conversation](launcher-pairing.md), start with `mxchat invite --anon --room design` on the owner’s computer and `mxchat join --anon` on the guest’s. Each server keeps its own copy of the shared history. You can host and join several rooms from the same profile.
 
+## Private package verification
+
+Run `sh browser/check.sh` with the same UI checkout. It builds the launcher, installs the archive offline into an empty cache and tests the installed command and browser. The archive remains private and marked `UNLICENSED`. See [the pilot decision record](https://github.com/mieweb/matrix-chat-server/issues/28) for distribution and deployment review.
+
+SuperChat is part of [@mieweb/ui](https://github.com/mieweb/ui) by Medical Informatics Engineering, LLC. The installed package includes the UI terms in `LICENSES/mieweb-ui.txt`, JavaScript notices in `LICENSES/browser.md` and the Tailwind CSS notice in `LICENSES/tailwindcss.txt`. The bundled OpenID Connect dependencies keep their license files in their package directories.
+
 ## Command reference
 
 `mxchat --help` displays this reference. Run `mxchat --help federation`
