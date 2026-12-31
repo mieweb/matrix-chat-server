@@ -83,7 +83,7 @@ body {
 }
 
 .join input,
-.private-chat select,
+.private-chat > header > select,
 .members {
   background: white;
   border-radius: 10px;
@@ -168,7 +168,7 @@ body {
   margin-inline-end: auto;
 }
 .private-chat .self,
-.private-chat select {
+.private-chat > header > select {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -176,7 +176,7 @@ body {
   font-weight: 600;
 }
 
-.private-chat select,
+.private-chat > header > select,
 .members {
   padding: 7px 11px;
   font-size: 14px;
@@ -295,7 +295,7 @@ body {
   .private-chat header:has(select) .self {
     display: none;
   }
-  .private-chat select {
+  .private-chat > header > select {
     min-width: 0;
     max-width: 50%;
   }

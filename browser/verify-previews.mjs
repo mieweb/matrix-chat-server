@@ -84,6 +84,8 @@ test('installed SuperChat resolves public pages through its own Matrix server an
     await input.fill(url)
     await expect(mode).toHaveValue('text')
     await mode.selectOption(choice)
+    // The header room selector’s width cap must leave the composer select intact.
+    await expect.poll(async () => (await mode.boundingBox())?.width).toBeGreaterThanOrEqual(90)
     await button('Send message').click()
     const row = page.getByRole('article').last()
     await expect(row).toContainText(url)
