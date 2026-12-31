@@ -70,6 +70,7 @@ test('only local owner can grant an invited browser access, scoped to one room a
   const path = folder(t)
   const flags = [
     '--anon',
+    '--link-previews',
     '--port',
     '0',
     '--lan',
@@ -126,6 +127,20 @@ test('only local owner can grant an invited browser access, scoped to one room a
   const guest = await remote(site, api, { name: 'Sam', invite })
   assert.equal(guest.status, 200)
   assert.notEqual(guest.user_id, alice.user_id)
+
+  // A host opting in to URL lookups does not grant that privilege to LAN guests.
+  const capabilities = '/_matrix/client/v3/capabilities'
+  const local = await site.request(capabilities, undefined, alice.access_token)
+  assert.equal(local.status, 200)
+  assert.equal(local.capabilities['m.preview_url'].enabled, true)
+  assert.equal((await remote(site, '/api/info')).linkPreviews, false)
+  const preview = '/_matrix/client/v1/media/preview_url?url=https://docs.example/guide'
+  for (const route of [capabilities, preview]) {
+    const denied = await remote(site, route, undefined, guest.access_token)
+    assert.equal(denied.status, 403)
+    assert.equal(denied.errcode, 'M_FORBIDDEN')
+  }
+
   assert.equal((await remote(site, api, { name: 'Sam', invite })).status, 403)
   assert.equal(
     (await remote(site, '/api/command', { action: 'who' }, guest.credential)).status,

@@ -34,11 +34,25 @@ function Brand() {
   )
 }
 
+function PreviewNotice({ info }) {
+  return (
+    info.linkPreviews && (
+      <p className="preview-notice">Link previews contact websites from this server.</p>
+    )
+  )
+}
+
 function Scope({ info, shared }) {
   return (
     <div className="scope">
       {shared || info.lan ? <Globe size={15} /> : <Monitor size={15} />}
-      {shared ? 'Shared room' : info.lan ? 'Local network' : 'This device only'}
+      {shared
+        ? 'Shared room'
+        : info.lan
+          ? 'Local network'
+          : info.linkPreviews
+            ? 'Local room'
+            : 'This device only'}
       {info.temporary && ' · Temporary'}
     </div>
   )
@@ -121,6 +135,7 @@ function Join({ info, credential, start, initialError, invite }) {
         )}
         {error && <p role="alert">{error}</p>}
         <Scope info={info} />
+        <PreviewNotice info={info} />
         {info.temporary && (
           <p className="warning">Messages and accounts are deleted when the server stops.</p>
         )}
@@ -338,6 +353,7 @@ function Chat({ session, info, signOut }) {
   const connect = useCallback(
     async (signal) =>
       createClient(room.id, session, signal, {
+        linkPreviews: info.linkPreviews,
         async refreshMembers() {
           const result = await session.authorized((token) =>
             request('people?roomId=' + encodeURIComponent(room.id), { signal, token }),
@@ -345,7 +361,7 @@ function Chat({ session, info, signOut }) {
           if (!signal.aborted) setMembers(result.people)
         },
       }),
-    [room.id, session],
+    [room.id, session, info.linkPreviews],
   )
   const people = members.map(({ id, name }) => ({
     id,
@@ -402,6 +418,7 @@ function Chat({ session, info, signOut }) {
       {info.temporary && (
         <p className="warning">Messages and accounts are deleted when the server stops.</p>
       )}
+      <PreviewNotice info={info} />
       <section className="d-frame">
         <Conversation
           key={room.id}

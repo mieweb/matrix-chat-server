@@ -35,7 +35,7 @@ export async function start({ port = Number(process.env.PORT ?? 4178), authorize
     reply.header('cache-control', 'no-store')
     reply.header(
       'content-security-policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'",
     )
   })
   await app.register(chat.fastify())
@@ -49,6 +49,9 @@ export async function start({ port = Number(process.env.PORT ?? 4178), authorize
     resolve: {
       alias: {
         '@panel': join(ui, 'dist/components/SuperChat/index.js'),
+        '@mieweb/matrix-chat-server/preview-link': fileURLToPath(
+          import.meta.resolve('@mieweb/matrix-chat-server/preview-link'),
+        ),
         '@mieweb/matrix-chat-server/revisions': fileURLToPath(
           import.meta.resolve('@mieweb/matrix-chat-server/revisions'),
         ),

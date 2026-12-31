@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { sourceRevision, sourceUrl } from '../cli/help.mjs'
 
-const { version, engines, devDependencies } = JSON.parse(readFileSync('package.json'))
+const { version, engines, dependencies, devDependencies } = JSON.parse(readFileSync('package.json'))
 const stage = mkdtempSync(join(tmpdir(), 'mxchat-pack-'))
 try {
   const manifest = {
@@ -25,8 +25,8 @@ try {
     private: true,
     type: 'module',
     license: 'UNLICENSED',
-    dependencies: { 'openid-client': devDependencies['openid-client'] },
-    bundledDependencies: ['openid-client'],
+    dependencies: { ...dependencies, 'openid-client': devDependencies['openid-client'] },
+    bundledDependencies: [...Object.keys(dependencies), 'openid-client'],
     bin: { mxchat: 'cli/mxchat.mjs' },
   }
   // SuperChat comes from a built checkout. Its CSS bypasses Vite's JS bundle.
@@ -43,9 +43,15 @@ try {
     writeFileSync(join(stage, path), markdown)
   }
   writeFileSync(join(stage, 'package.json'), JSON.stringify(manifest, null, 2))
-  // The CLI must install without registry access. Stage the locked OIDC
-  // dependency and its runtime dependencies, including their license files.
-  for (const name of ['openid-client', 'jose', 'oauth4webapi']) {
+  // The CLI must install without registry access. Stage the locked OIDC,
+  // image processing and HTML parser packages and their dependencies, including license files.
+  for (const name of [
+    ...manifest.bundledDependencies,
+    'jose',
+    'oauth4webapi',
+    'entities',
+    '@cf-wasm/internals',
+  ]) {
     const path = join('node_modules', name)
     cpSync(path, join(stage, path), { recursive: true })
   }

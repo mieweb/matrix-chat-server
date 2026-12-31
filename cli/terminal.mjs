@@ -77,6 +77,7 @@ export function terminal(profile, host, options) {
     id,
     input,
     network,
+    linkPreviews,
     auth,
     invitation,
     peer,
@@ -92,6 +93,8 @@ export function terminal(profile, host, options) {
           auth.clientId !== options.clientId)
       )
         throw new UserError('Sign-in settings differ from the running server.')
+      if (linkPreviews && !options.linkPreviews)
+        throw new UserError('Restart the server with --link-previews to enable previews.')
       if (!network) throw new UserError('Use mxchat invite or mxchat join.')
       return options.enablePeer(network)
     }

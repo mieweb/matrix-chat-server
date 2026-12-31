@@ -19,6 +19,9 @@ export async function buildPanel({ root, target, base, title, status, includeLic
     resolve: {
       alias: {
         '@panel': join(ui, 'dist/components/SuperChat/index.js'),
+        '@mieweb/matrix-chat-server/preview-link': fileURLToPath(
+          import.meta.resolve('@mieweb/matrix-chat-server/preview-link'),
+        ),
         '@mieweb/matrix-chat-server/revisions': fileURLToPath(
           import.meta.resolve('@mieweb/matrix-chat-server/revisions'),
         ),
@@ -53,11 +56,19 @@ export async function buildPanel({ root, target, base, title, status, includeLic
   const local = await readFile(new URL('style.css', import.meta.url), 'utf8')
   const extra = root === import.meta.dirname ? '' : await readFile(join(root, 'style.css'), 'utf8')
   await writeFile(join(target, 'panel.css'), [styles, local, extra].join('\n'))
+  // Shared by the CLI and sandbox. Crawlers only see public project details.
   await writeFile(
     join(target, 'index.html'),
     `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>${title}</title><link rel="icon" href="data:,">
+<meta property="og:title" content="SuperChat on mxchat">
+<meta property="og:site_name" content="mxchat">
+<meta property="og:type" content="website">
+<meta property="og:description" content="Chat across Matrix servers, see what changed in an edited message and reconfirm your replies.">
+<meta property="og:url" content="https://github.com/mieweb/mxchat">
+<meta property="og:image" content="https://raw.githubusercontent.com/mieweb/mxchat/3f572675cd8d74c35ff401aa57dbbc3decd06443/assets/matrix-chat-server.webp">
+<meta property="og:image:alt" content="Matrix Chat Server banner showing two computers exchanging a message across a lake.">
 <link rel="stylesheet" href="${base}panel.css"></head>
 <body><div id="root"><p role="status">${status}</p></div>
 <script type="module" src="${base}panel.js"></script></body></html>`,

@@ -1,9 +1,14 @@
 /** Read-only startup information for local clients. The host owns account settings. */
-export function clientSetup(method: string, path: string[]) {
+export async function clientSetup(
+  method: string,
+  path: string[],
+  mayPreview: () => Promise<boolean>,
+) {
   if (method !== 'GET') return
   if (path.length === 1 && path[0] === 'capabilities') {
     return {
       capabilities: {
+        'm.preview_url': { enabled: await mayPreview() },
         'm.change_password': { enabled: false },
         'm.set_displayname': { enabled: false },
         'm.set_avatar_url': { enabled: false },

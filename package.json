@@ -17,6 +17,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./preview-link": {
+      "types": "./dist/preview-link.d.ts",
+      "import": "./dist/preview-link.js"
+    },
     "./revisions": {
       "types": "./dist/revisions.d.ts",
       "import": "./dist/revisions.js"
@@ -61,5 +65,10 @@
     "typescript": "5.9.3"
   },
   "main": "./dist/index.js",
-  "types": "./dist/index.d.ts"
+  "types": "./dist/index.d.ts",
+  "dependencies": {
+    "@cf-wasm/photon": "0.4.2",
+    "image-size": "2.4.0",
+    "parse5": "8.1.1"
+  }
 }
