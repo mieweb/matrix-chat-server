@@ -202,7 +202,11 @@ export function sharedRooms(
       // full graph first, then retires only the decision revoked by this kick.
       const withdrawn = withdrawnJoin(data, pdu)
       if (withdrawn) data.invitations = data.invitations!.filter((entry) => entry !== withdrawn)
-      data.positions[event.event_id] = position
+      // A withdrawal already emitted its leave at the original position.
+      // Backfill may install the same signed event later for a co-resident.
+      if (event.type === member && event.content.membership === 'leave')
+        data.positions[event.event_id] ??= position
+      else data.positions[event.event_id] = position
       await recordNotices(data, event, server, push)
     }
     // A late redaction cannot authorize a placeholder whose omission

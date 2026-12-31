@@ -127,7 +127,9 @@ async function sync(
     if (status !== 'join') continue
     const full = changes(member) || query.get('full_state') === 'true'
     const events = full ? room.events : room.events.filter(changes)
-    if (!full && !events.length) continue
+    // A withdrawal can change a co-resident's membership view before
+    // the missing parent is available to install in the timeline.
+    if (!full && !events.length && !(room.graph?.withdrawals && state.some(changes))) continue
     let visible = events.slice(Math.max(0, events.length - limit))
     if (room.graph?.dynamic && !useAfter) {
       // A legacy client applies timeline state in arrival order. If doing

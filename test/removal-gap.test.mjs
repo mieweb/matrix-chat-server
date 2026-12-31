@@ -165,6 +165,18 @@ for (const redact of [false, true]) {
   )
 }
 
+async function otherClient(sam) {
+  const { access_token } = await sam.chat.exchange('other')
+  return async (endpoint) => {
+    const response = await sam.app.inject({
+      url: '/_matrix/client/v3/' + endpoint,
+      headers: { authorization: 'Bearer ' + access_token },
+    })
+    assert.equal(response.statusCode, 200)
+    return response.json()
+  }
+}
+
 test('two offline residents lose only their own grants and a lost rejoin can be withdrawn again', async (t) => {
   const [alice, sam, jordan] = await membershipHosts(t)
   const other = '@other:' + sam.serverName
@@ -182,14 +194,8 @@ test('two offline residents lose only their own grants and a lost rejoin can be 
   await assert.rejects(alice.flush(sam), { status: 502 })
   sam.start()
   assert.deepEqual((await sam.request('joined_rooms')).joined_rooms, [])
-  const { access_token } = await sam.chat.exchange('other')
-  const rooms = async () =>
-    (
-      await sam.app.inject({
-        url: '/_matrix/client/v3/joined_rooms',
-        headers: { authorization: 'Bearer ' + access_token },
-      })
-    ).json()
+  const otherRequest = await otherClient(sam)
+  const rooms = () => otherRequest('joined_rooms')
   assert.deepEqual((await rooms()).joined_rooms, [id])
   assert.equal(await alice.flush(sam), 2)
   assert.deepEqual((await rooms()).joined_rooms, [])
@@ -214,11 +220,22 @@ test('a surviving local member can still recover the signed history after anothe
   await alice.api.invite(id, alice.user, jordan.user)
   await jordan.api.join(id, jordan.user)
   await alice.flush(sam)
+  const otherRequest = await otherClient(sam)
+  const before = (await otherRequest('sync')).next_batch
   const missed = await message(jordan, id, 'Still shared with the other member')
   await jordan.flush(alice)
   await alice.api.kick(id, alice.user, sam.user)
   await alice.flush(sam)
+  for (const after of [false, true]) {
+    const update = await otherRequest('sync?since=' + before + '&use_state_after=' + after)
+    const view = update.rooms.join[id]
+    const state = after ? view.state_after : view.state
+    assert.equal(state.events.find((e) => e.state_key === sam.user).content.membership, 'leave')
+    assert.deepEqual(view.timeline.events, [])
+  }
+  const cursor = (await sam.request('sync')).next_batch
   await sam.chat.federation.rooms.repair(id, alice.serverName)
+  assert.equal((await sam.request('sync?since=' + cursor)).rooms.leave[id], undefined)
   assert.ok((await sam.room(id)).graph.links[missed.event_id])
   assert.deepEqual((await sam.request('joined_rooms')).joined_rooms, [])
   await sam.signed(alice, history(id))
