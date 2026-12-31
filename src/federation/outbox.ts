@@ -14,6 +14,8 @@ interface Transaction {
 interface Queue {
   pending: Transaction[]
   seen: string[]
+  /** Transaction ID to signed departure ID. A cancellation is never a remote receipt. */
+  cancelledBy?: Record<string, string>
 }
 
 // Device transaction IDs have length 32. Reserve length 31 for PDUs.
@@ -86,14 +88,14 @@ export async function retireRoomDeliveries(
   })
 }
 
-// Per destination, Matrix requires a 200 for the head transaction before
+// For authorized work, require a 200 for the head transaction before
 // starting the next ID. The host calls flush and schedules retries. A worker
 // crash can repeat a send, so receivers must deduplicate the stable ID.
 export function outbox(
   storage: Storage,
   origin: string,
   destination: string,
-  send: (txnId: string, body: Record<string, unknown>) => Promise<void>,
+  send: (txnId: string, body: Record<string, unknown>) => Promise<void | { cancelledBy: string }>,
 ) {
   const forPeer = (txn: Transaction) => txn.destination === destination
   const update = queueUpdate(storage, origin)
@@ -116,9 +118,10 @@ export function outbox(
     })
   }
 
-  async function flush(limit = 50) {
+  async function drain(limit = 50) {
     let sent = 0
-    while (sent < limit) {
+    let processed = 0
+    while (processed < limit) {
       const owner = randomUUID()
       const next = await update(({ pending }) => {
         const head = pending.find(forPeer)
@@ -127,31 +130,39 @@ export function outbox(
         return head
       })
       if (!next) break
-      let delivered = false
+      let completed = false
+      let cancelledBy: string | undefined
       let committed
       try {
-        await send(next.id, next.body)
-        delivered = true
+        cancelledBy = (await send(next.id, next.body))?.cancelledBy
+        completed = true
       } finally {
-        committed = await update(({ pending }) => {
+        committed = await update((queue) => {
+          const { pending } = queue
           const index = pending.findIndex(forPeer)
           const head = pending[index]
           if (head?.lease?.owner !== owner) return
-          if (delivered) pending.splice(index, 1)
-          else delete head.lease
+          if (completed) {
+            // Retain the deduplication ID and record why this lease ended.
+            // A network error or bad receipt always leaves the head in place.
+            if (cancelledBy) (queue.cancelledBy ??= {})[head.id] = cancelledBy
+            pending.splice(index, 1)
+          } else delete head.lease
           return true
         })
       }
       if (!committed) break
-      sent++
+      processed++
+      if (!cancelledBy) sent++
     }
-    return sent
+    return { sent, processed }
   }
 
   return {
     enqueue: (id: string, edu: Record<string, unknown>) => append(id, [], [edu]),
     enqueueRoom: (eventId: string, pdu: Pdu) =>
       append(roomTransactionId(destination, eventId), [pdu], []),
-    flush,
+    drain,
+    flush: async (limit?: number) => (await drain(limit)).sent,
   }
 }

@@ -1,6 +1,6 @@
 import { MatrixError } from '../errors.js'
 import type { Room } from '../model.js'
-import { membership } from '../rooms.js'
+import { hasResident } from './member-events.js'
 import { userParts } from './devices.js'
 import { eventId, verifyPdu, type Pdu } from './pdu.js'
 import { requireRoom } from './room-graph.js'
@@ -17,16 +17,12 @@ type Pin = { keyId: string; publicKey: string }
 export function requirePartner(
   room: Room | undefined,
   origin: string,
+  server: string,
 ): asserts room is Room & { graph: NonNullable<Room['graph']> } {
   requireRoom(
     room?.graph?.destinations.includes(origin) &&
-      room.events.some(
-        (e) =>
-          e.type === 'm.room.member' &&
-          e.state_key &&
-          userParts(e.state_key).server === origin &&
-          membership(room, e.state_key) === 'join',
-      ),
+      (!room.graph.withdrawals || hasResident(room, server)) &&
+      hasResident(room, origin),
   )
 }
 

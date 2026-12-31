@@ -122,6 +122,10 @@ export function federation(
       const pdu = Array.isArray(body.pdus) && body.pdus[0]
       if (pdu ? !shared : !Array.isArray(body.edus) || !device.allows(body.edus[0]?.content?.type))
         throw denied()
+      if (pdu && shared) {
+        const cancelledBy = await shared.cancelledBy(destination, pdu)
+        if (cancelledBy) return { cancelledBy }
+      }
       const reply = await target.signed('/_matrix/federation/v1/send/' + id, body)
       const receipts = reply.pdus
       const invalidReceipt = () => new MatrixError(502, 'M_UNKNOWN', 'Invalid federation receipt')
@@ -248,10 +252,10 @@ export function federation(
         const pending = queue(destination)
         // Drain the existing FIFO before copying more work. Full queues
         // must always be able to make progress after reconnecting.
-        const sent = await pending.flush()
-        if (!shared || sent >= 50) return sent
+        const { sent, processed } = await pending.drain()
+        if (!shared || processed >= 50) return sent
         await shared.transfer(destination, pending)
-        return sent + (await pending.flush(50 - sent))
+        return sent + (await pending.flush(50 - processed))
       },
     },
     route,

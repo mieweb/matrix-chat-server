@@ -1,6 +1,7 @@
-import { dynamicMembership, pendingWithdrawal, withdrawnJoin } from './membership.js'
+import { dynamicMembership, gapWithdrawal, pendingWithdrawal, withdrawnJoin } from './membership.js'
 import {
   applyMembership,
+  hasResident,
   member,
   refreshDestinations,
   usesCurrentMembership,
@@ -104,6 +105,15 @@ function apply(room: Room, pdu: Pdu, event: RoomEvent, erasedBy?: Pdu) {
   if (!soft) room.events.push(event)
 }
 
+// Pending review notices belong to the account’s original grant. A later
+// invitation must not reactivate them, even if no worker ran while offline.
+function retireNotices(data: State, leave: Pdu) {
+  if (data.notices)
+    data.notices = data.notices.filter(
+      (notice) => notice.roomId !== leave.room_id || notice.recipient !== leave.state_key,
+    )
+}
+
 export function sharedRooms(
   server: string,
   storage: Storage,
@@ -127,11 +137,12 @@ export function sharedRooms(
     room: Room | undefined,
     origin: string,
   ): asserts room is Room & { graph: NonNullable<Room['graph']> } {
-    if (!room?.graph?.dynamic) return requirePartner(room, origin)
+    if (!room?.graph?.dynamic) return requirePartner(room, origin, server)
     // Permit in-flight events sent before a removal to reach event auth.
     // History reads still require a currently joined resident.
     requireRoom(
       dynamic &&
+        (!room.graph.withdrawals || hasResident(room, server)) &&
         room.events.some(
           (e) =>
             e.type === member &&
@@ -144,7 +155,7 @@ export function sharedRooms(
   async function history(origin: string, roomId: string, kind: string, params: URLSearchParams) {
     const { data } = await store.read()
     const room = data.rooms.find((r) => r.id === roomId)
-    requirePartner(room, origin)
+    requirePartner(room, origin, server)
     requireRoom(!room.graph.dynamic || dynamic)
     return historyResponse(room, server, kind, params)
   }
@@ -174,6 +185,19 @@ export function sharedRooms(
       }
       installed++
       if (room.graph.softFailed?.[event.event_id]) continue
+      if (
+        pdu.type === member &&
+        pdu.content.membership === 'leave' &&
+        membership(room, pdu.state_key!) === 'leave'
+      )
+        retireNotices(data, pdu)
+      const { withdrawals } = room.graph
+      if (withdrawals && pdu.type === member) {
+        for (const ref of pdu.auth_events)
+          if (withdrawals[ref] && eventId(withdrawals[ref]) === event.event_id)
+            delete withdrawals[ref]
+        if (!Object.keys(withdrawals).length) delete room.graph.withdrawals
+      }
       // A second account may already be resident. Its host processes the
       // full graph first, then retires only the decision revoked by this kick.
       const withdrawn = withdrawnJoin(data, pdu)
@@ -191,7 +215,7 @@ export function sharedRooms(
     await ready()
     const { data } = await store.read()
     const room = data.rooms.find((r) => r.id === roomId)
-    requirePartner(room, destination)
+    requirePartner(room, destination, server)
     requireRoom(!room.graph.dynamic || dynamic)
     const events = await fetchHistory(
       roomId,
@@ -205,6 +229,7 @@ export function sharedRooms(
       requirePartner(
         latest.rooms.find((r) => r.id === roomId),
         destination,
+        server,
       )
       installed = await applyBatch(latest, position, events)
       return installed > 0
@@ -308,6 +333,33 @@ export function sharedRooms(
     }
   }
 
+  // Check the leased FIFO head, including work transferred before a kick.
+  // A remaining joined account on that destination still needs the event.
+  // Never suppress the signed departure itself or infer revocation from
+  // transport failures, missing storage or an unverified roster.
+  async function cancelledBy(destination: string, pdu: Pdu) {
+    const { data } = await store.read(pdu.room_id)
+    const room = data.rooms.find((r) => r.id === pdu.room_id)
+    requireRoom(room?.graph)
+    if (!room.graph.dynamic) return
+    requireRoom(dynamic)
+    if (room.graph.destinations.includes(destination)) return
+    const departure = room.events.findLast(
+      (e) =>
+        e.type === member &&
+        e.content.membership === 'leave' &&
+        userParts(e.state_key).server === destination,
+    )
+    requireRoom(departure && room.graph.links[departure.event_id])
+    if (
+      pdu.type === member &&
+      pdu.content.membership === 'leave' &&
+      userParts(pdu.state_key).server === destination
+    )
+      return
+    return departure.event_id
+  }
+
   // Copy before deleting. After a crash, the same (event, destination) gets
   // the same transaction ID. Competing drains cannot skip the queue head.
   async function transfer(destination: string, queue: ReturnType<typeof outbox>) {
@@ -369,8 +421,10 @@ export function sharedRooms(
     const { data: snapshot } = await store.read()
     const previous = snapshot.roomReceipts?.[receipt]
     const withdrawal = dynamic && pendingWithdrawal(snapshot, origin, events)
+    const gap =
+      !previous && dynamic && !withdrawal && gapWithdrawal(snapshot, server, origin, events)
     const batch =
-      previous || withdrawal
+      previous || withdrawal || gap
         ? []
         : [...(await predecessors(snapshot, origin, events)), ...events].sort(
             (a, b) => a.depth - b.depth,
@@ -384,6 +438,15 @@ export function sharedRooms(
       if (Object.keys(receipts).length >= 1024)
         throw new MatrixError(507, 'M_RESOURCE_LIMIT_EXCEEDED', 'Room receipt store is full')
       receipts[receipt] = fingerprint
+      if (gap) {
+        const current = gapWithdrawal(data, server, origin, events)
+        requireRoom(current)
+        const withdrawals = (current.graph.withdrawals ??= {})
+        withdrawals[current.join] = events[0]
+        retireNotices(data, events[0])
+        data.positions[eventId(events[0])] ??= position
+        return true
+      }
       if (withdrawal) {
         // A competing successful join or a new invitation must win the CAS.
         const current = pendingWithdrawal(data, origin, events)
@@ -404,5 +467,5 @@ export function sharedRooms(
   async function pending() {
     return (await store.pending()).map((tx) => roomTransactionId(tx.destination, tx.eventId))
   }
-  return { api, signEvent, receive, transfer, pending, history, dynamic }
+  return { api, signEvent, receive, transfer, pending, history, dynamic, cancelledBy }
 }
