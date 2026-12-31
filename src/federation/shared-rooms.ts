@@ -105,6 +105,13 @@ function apply(room: Room, pdu: Pdu, event: RoomEvent, erasedBy?: Pdu) {
   if (!soft) room.events.push(event)
 }
 
+// A co-resident may have installed the signed join before its own response
+// arrived. The pending invitation must not mask a verified leave in sync.
+function retireInvitation(data: State, pdu: Pdu) {
+  const withdrawn = withdrawnJoin(data, pdu)
+  if (withdrawn) data.invitations = data.invitations!.filter((entry) => entry !== withdrawn)
+}
+
 export function sharedRooms(
   server: string,
   storage: Storage,
@@ -197,10 +204,7 @@ export function sharedRooms(
             delete withdrawals[ref]
         if (!Object.keys(withdrawals).length) delete room.graph.withdrawals
       }
-      // A second account may already be resident. Its host processes the
-      // full graph first, then retires only the decision revoked by this kick.
-      const withdrawn = withdrawnJoin(data, pdu)
-      if (withdrawn) data.invitations = data.invitations!.filter((entry) => entry !== withdrawn)
+      retireInvitation(data, pdu)
       // A withdrawal already emitted its leave at the original position.
       // Backfill may install the same signed event later for a co-resident.
       if (event.type === member && event.content.membership === 'leave')
@@ -445,6 +449,7 @@ export function sharedRooms(
         requireRoom(current)
         const withdrawals = (current.graph.withdrawals ??= {})
         withdrawals[current.join] = events[0]
+        retireInvitation(data, events[0])
         retireNotices(data, events[0])
         data.positions[eventId(events[0])] ??= position
         return true

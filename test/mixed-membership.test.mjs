@@ -90,6 +90,30 @@ test('an already delivered invite stays withdrawn until a fresh invitation and r
   await otherReads(sam, id, 403)
 })
 
+test('a kick with a missing parent clears a lost join already delivered to a co-resident', async (t) => {
+  const [alice, sam] = await membershipHosts(t)
+  const id = await residentRoom(alice, sam, '@other:' + sam.serverName)
+  await interruptedJoin(alice, sam, id, sam.user)
+  // The co-resident's queue installs the invite and join before Sam retries.
+  assert.equal(await alice.flush(sam), 2)
+  await sam.request(messages(id))
+  const cursor = (await sam.request('sync')).next_batch
+  await send(alice, id, 'Missed before removal')
+  await kickFirst(alice, sam, id, sam.user)
+  assert.deepEqual(await sam.api.invites(sam.user), [])
+  assert.equal((await sam.request('sync')).rooms.invite[id], undefined)
+  const { rooms } = await sam.request('sync?since=' + cursor)
+  assert.deepEqual(
+    rooms.leave[id].timeline.events.map((e) => e.content.membership),
+    ['leave'],
+  )
+  await sam.request(messages(id), 'GET', undefined, 403)
+  await otherReads(sam, id, 200)
+  await alice.api.invite(id, alice.user, sam.user)
+  await sam.api.join(id, sam.user)
+  await sam.request(messages(id))
+})
+
 test('a kick of an interrupted rejoin does not use the previously withdrawn grant', async (t) => {
   const [alice, sam] = await membershipHosts(t)
   const other = '@other:' + sam.serverName
