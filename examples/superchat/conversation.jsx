@@ -1,7 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, History, Pencil, Trash2, X } from 'lucide-react'
 import { SuperChat } from '@panel'
+import { canPreviewLink } from '@mieweb/matrix-chat-server/preview-link'
 import { draftContext } from './client.mjs'
+
+function plainText(text) {
+  return text
+}
+
+function linkedText(text) {
+  // Split on whitespace, never on a query, fragment, or length boundary.
+  return text.split(/(\s+)/).map((token, index) =>
+    canPreviewLink(token) ? (
+      <a
+        key={index}
+        href={token}
+        data-superchat-link=""
+        target="_blank"
+        rel="noopener noreferrer"
+        className="underline"
+      >
+        {token}
+      </a>
+    ) : (
+      token
+    ),
+  )
+}
 
 const label = {
   needs_review: 'Needs review',
@@ -308,7 +333,8 @@ export function Conversation({
               readOnly={readOnly}
               showHeader={false}
               allowAttachments={false}
-              renderTextContent={(text) => text}
+              renderTextContent={client.resolveLinkPreview ? linkedText : plainText}
+              resolveLinkPreview={client.resolveLinkPreview}
               renderMessageFooter={footer}
               placeholder={placeholder}
               onDraftChange={(text) => {

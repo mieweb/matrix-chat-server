@@ -1,3 +1,4 @@
+import { canPreviewLink } from '@mieweb/matrix-chat-server/preview-link'
 import {
   CONTEXT,
   RECONFIRM,
@@ -111,16 +112,22 @@ export async function connect(roomId, actor, signal, space) {
 }
 
 // The caller authenticates the participant. Only send the Matrix device token to Matrix.
-export function createClient(roomId, session, signal, { space, refreshMembers } = {}) {
+export function createClient(
+  roomId,
+  session,
+  signal,
+  { space, refreshMembers, linkPreviews } = {},
+) {
   const room = 'rooms/' + encodeURIComponent(roomId)
-  async function api(method, path, content) {
+  async function request(method, path, content, requestSignal = signal) {
     const body = JSON.stringify(content)
     if (body && new TextEncoder().encode(body).length > 65536)
       throw Object.assign(new Error('Message exceeds 64 KiB'), { status: 413 })
     async function perform(token) {
-      const response = await fetch('/_matrix/client/v3/' + path, {
+      const response = await fetch('/_matrix/client/' + path, {
         method,
-        signal,
+        signal: requestSignal,
+        redirect: 'error',
         credentials: 'omit',
         headers: {
           authorization: 'Bearer ' + token,
@@ -136,6 +143,24 @@ export function createClient(roomId, session, signal, { space, refreshMembers } 
     if (session.authorized) return session.authorized(perform)
     return perform(session.getToken ? await session.getToken() : session.access_token)
   }
+  const api = (method, path, content) => request(method, 'v3/' + path, content)
+  async function resolveLinkPreview(url, { signal: messageSignal }) {
+    if (!canPreviewLink(url)) return null
+    const query = new URLSearchParams({ url })
+    const data = await request(
+      'GET',
+      'v1/media/preview_url?' + query,
+      undefined,
+      AbortSignal.any([signal, messageSignal]),
+    )
+    const text = (key) =>
+      typeof data?.[key] === 'string' ? data[key].trim() || undefined : undefined
+    const title = text('og:title')
+    return title
+      ? { title, description: text('og:description'), siteName: text('og:site_name') }
+      : null
+  }
+
   const send = (type, content) =>
     api('PUT', room + '/send/' + type + '/' + crypto.randomUUID(), content)
 
@@ -158,6 +183,7 @@ export function createClient(roomId, session, signal, { space, refreshMembers } 
 
   return {
     userId: session.user_id,
+    resolveLinkPreview: linkPreviews ? resolveLinkPreview : undefined,
     async watch(update, status) {
       let cursor
       while (!signal.aborted) {

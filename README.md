@@ -157,6 +157,10 @@ The [event storage adapter](docs/storage.md#per-event-storage) stores events sep
 
 Import the browser-safe helpers from `@mieweb/matrix-chat-server/revisions`. Capture the event IDs visible at the start of composition. Use the exact reviewed versions on confirmation, including bulk actions. See [SuperChat event semantics](docs/superchat-events.md) and the [synthetic import and export example](examples/replay/README.md).
 
+## Preview links in SuperChat
+
+Run `npm run chat -- --anon --link-previews` after building the launcher. Sharing a public HTTPS link can show its title, site and description beside the original destination. Previews are off by default because the server contacts the linked site. Embedded hosts can use their own metadata provider. See [setup and privacy controls](docs/link-previews.md).
+
 ## Check an independent Matrix client
 
 Use Node 24.5 or later and OpenSSL 3 for the [HTTPS interoperability test](docs/client-interop.md). The unmodified Matrix JavaScript SDK can join local rooms, exchange text with SuperChat during continuous sync and resume a device from a saved cursor. The host must be configured explicitly. The SDK’s strict automatic discovery rejects the empty version list. Element remains unverified.

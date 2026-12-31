@@ -56,6 +56,7 @@ export function routes(profile, host, options, guest = false) {
         temporary: options.temporary,
         lan: !!options.guestOrigin,
         guestOnly: guest,
+        linkPreviews: !guest && !!options.linkPreviews,
         pairing: !guest && !!options.pairing,
       })
     if (options.oidc && method === 'POST' && pathname === '/api/oidc/start') {

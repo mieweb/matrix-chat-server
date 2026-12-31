@@ -110,6 +110,10 @@ test(
       /Sign-in settings differ/,
     )
     assert.equal((await app.request('/api/info')).pairing, false)
+    await assert.rejects(
+      cli('invite', '--link-previews'),
+      /Restart the server with --link-previews/,
+    )
     const invite = () => interactive(t, 'invite', ...args, ...network, '--room', 'Team')
     const first = await invite()
     assert.equal(first.origin, app.origin)

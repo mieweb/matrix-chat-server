@@ -7,6 +7,7 @@ import { RECONFIRM, validReconfirmation } from './revisions.js'
 import { recordNotices, delivery } from './notifications.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { filters } from './filters.js'
+import { previewPath, urlPreviews } from './url-preview.js'
 import { clientSetup } from './client-setup.js'
 import { MatrixError } from './errors.js'
 import { handleRoom, membership, roomState } from './rooms.js'
@@ -200,6 +201,8 @@ export function timeline<S>(
 ) {
   const { serverName, identity, storage } = options
   const inbox = native?.devices
+  const preview = urlPreviews(options.urlPreview)
+  const mediaPath = ['media', 'preview_url']
   const { read: readRooms, commit } = roomStore(serverName, storage)
   // Even a read can finalize a journal. Enforce strict restore policy
   // before sync, client transactions and background notice delivery.
@@ -212,7 +215,8 @@ export function timeline<S>(
     : readRooms
   const route = async (request: Request, url: URL) => {
     const { method, headers, signal } = request
-    const path = segments(url.pathname)
+    const isPreview = url.pathname === previewPath
+    const path = isPreview ? mediaPath : segments(url.pathname)
     const query = url.searchParams
     const body = method === 'GET' ? {} : await payload(request)
     const watching = method === 'GET' && path.length === 1 && path[0] === 'sync'
@@ -229,7 +233,15 @@ export function timeline<S>(
       if (!(await allowed(method, path))) throw denied()
       if (inbox && method === 'PUT' && path.length === 3 && path[0] === 'sendToDevice')
         return inbox.enqueue(userId, deviceId, path[1], path[2], body)
-      const setup = clientSetup(method, path)
+      if (isPreview) {
+        if (!preview) throw denied()
+        return preview(query, userId, signal)
+      }
+      const setup = await clientSetup(
+        method,
+        path,
+        async () => !!preview && allowed('GET', mediaPath),
+      )
       if (setup) return setup
       if (path[0] === 'user' && path[2] === 'filter')
         return filters(storage, serverName, userId).route(method, path, body)

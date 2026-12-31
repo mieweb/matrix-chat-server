@@ -1,6 +1,6 @@
 # Start SuperChat with mxchat
 
-Use Node.js 24 or later. The launcher is a private pilot for synthetic messages. Build it once with the [SuperChat UI checkout](https://github.com/mieweb/ui/tree/20bf36ed22abf67d224ba0e071805d79fe25aa0e) at that revision, dependencies installed and its distribution built. The UI directory must contain `dist/components/SuperChat/index.js` and `dist/styles.css`.
+Use Node.js 24 or later. The launcher is a private pilot for synthetic messages. Build it once with the [SuperChat UI checkout](https://github.com/mieweb/ui/tree/726b10f6b02dfe131e2ac79d4ed79dbd94cbf2e9) at that revision, dependencies installed and its distribution built. The UI directory must contain `dist/components/SuperChat/index.js` and `dist/styles.css`.
 
 ```sh
 npm ci
@@ -13,11 +13,13 @@ The browser opens on this computer. Pick a display name. Open the printed URL in
 
 To [host or join a group conversation](launcher-pairing.md), start with `mxchat invite --anon --room design` on the owner’s computer and `mxchat join --anon` on the guest’s. Each server keeps its own copy of the shared history. You can host and join several rooms from the same profile.
 
+To see [Open Graph cards](link-previews.md), start with `npm run chat -- --anon --link-previews`. Send a public HTTPS link without a query or fragment. Opening the conversation may contact that site from this computer. Leave the flag off for private or offline rooms.
+
 ## Private package verification
 
-Run `sh browser/check.sh` with the same UI checkout. It builds the launcher, installs the archive offline into an empty cache and tests the installed command and browser. The archive remains private and marked `UNLICENSED`. See [the pilot decision record](https://github.com/mieweb/matrix-chat-server/issues/28) for distribution and deployment review.
+Run `sh browser/check.sh` with the same UI checkout. It builds the launcher, installs the archive offline into an empty cache and tests the installed command and browser. The archive remains private and marked `UNLICENSED`. See [the pilot decision record](https://github.com/mieweb/mxchat/issues/28) for distribution and deployment review.
 
-SuperChat is part of [@mieweb/ui](https://github.com/mieweb/ui) by Medical Informatics Engineering, LLC. The installed package includes the UI terms in `LICENSES/mieweb-ui.txt`, JavaScript notices in `LICENSES/browser.md` and the Tailwind CSS notice in `LICENSES/tailwindcss.txt`. The bundled OpenID Connect dependencies keep their license files in their package directories.
+SuperChat is part of [@mieweb/ui](https://github.com/mieweb/ui) by Medical Informatics Engineering, LLC. The installed package includes the UI terms in `LICENSES/mieweb-ui.txt`, JavaScript notices in `LICENSES/browser.md` and the Tailwind CSS notice in `LICENSES/tailwindcss.txt`. The bundled OpenID Connect and HTML parser dependencies keep their license files in their package directories.
 
 ## Command reference
 
@@ -33,6 +35,7 @@ Start a SQLite-backed SuperChat room on 127.0.0.1. Press Ctrl+C to stop.
   --port PORT          Use port 8787 by default, or 0 for an available port
   --data-dir PATH      Store chat.sqlite in this profile (default ~/.mxchat)
   --temporary          Erase a separate profile on normal exit
+  --link-previews      Let the server fetch public HTTPS links for local previews
   --no-open            Print the URL without opening a browser
 
 Host and join rooms on a private network
@@ -115,7 +118,7 @@ The default room is `general`. Use `--port 0` to select a free port. The browser
 - All rooms in a profile share one SQLite database, `~/.mxchat/chat.sqlite` by default. It holds events, room names, participants, device digests and the installation’s signing key. The directory can also contain `running.json` for local control, `terminal.json` for terminal access, and TLS certificate and key files. Protect the whole directory. The database is unencrypted. Stop the server before copying it.
 - Use `--data-dir PATH` on every command to select another private directory. Only one server may own it at a time. To reopen an older installation, stop its launcher first and pass `--data-dir ~/.matrix-chat` with the original sign-in settings. mxchat does not move old profiles automatically. On the first start with a peer listener, the launcher migrates an existing pairing in place. The original pair stays private. To invite a group, create a new shared room and get each person’s consent to introductions.
 - Use `--temporary` for a separate disposable directory. Stop with Ctrl+C or SIGTERM to erase that directory, including its account and signing keys. After a crash, verify the process has exited and manually remove only the exact temporary directory printed by that run. Other participants may keep copies.
-- The standalone tarball includes the compiled SuperChat component. The ordinary library tarball remains independent. Distribution and production use need the [pilot approvals](https://github.com/mieweb/matrix-chat-server/issues/28).
+- The standalone tarball includes the compiled SuperChat component. The ordinary library tarball remains independent. Distribution and production use need the [pilot approvals](https://github.com/mieweb/mxchat/issues/28).
 
 ## Reproduce the browser exercise
 

@@ -368,6 +368,9 @@ body {
   order: -3;
   margin-inline-start: auto;
 }
+.d-chat [data-slot='superchat-message']:has(.own) [data-slot='superchat-link-preview'] {
+  margin-inline-start: auto;
+}
 .d-chat [data-slot='superchat-message']:has(.needs_review) [data-slot='superchat-bubble'] {
   outline: 1px dashed #bd7b22;
   outline-offset: 2px;

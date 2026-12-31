@@ -49,6 +49,9 @@ export async function start({ port = Number(process.env.PORT ?? 4178), authorize
     resolve: {
       alias: {
         '@panel': join(ui, 'dist/components/SuperChat/index.js'),
+        '@mieweb/matrix-chat-server/preview-link': fileURLToPath(
+          import.meta.resolve('@mieweb/matrix-chat-server/preview-link'),
+        ),
         '@mieweb/matrix-chat-server/revisions': fileURLToPath(
           import.meta.resolve('@mieweb/matrix-chat-server/revisions'),
         ),
