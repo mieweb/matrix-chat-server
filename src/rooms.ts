@@ -2,6 +2,7 @@ import { clientEvent } from './federation/pdu.js'
 import { resolvedState } from './federation/state-resolution.js'
 import { randomBytes } from 'node:crypto'
 import { MatrixError } from './errors.js'
+import { isMediaMessageType, parseMxc } from './mxc.js'
 import { localUserId } from './identity.js'
 import type { Content, Room, RoomContext, RoomEvent } from './model.js'
 
@@ -207,7 +208,18 @@ function checkText(body: Content) {
     'Expected a non-empty m.text message',
   )
 }
-export function checkMessage(room: Room, sender: string, content: Content) {
+export function checkMessage(room: Room, sender: string, content: Content, mediaServer?: string) {
+  if (mediaServer && isMediaMessageType(content.msgtype)) {
+    check(typeof content.body === 'string' && content.body.trim())
+    check(parseMxc(content.url)?.serverName === mediaServer, 'Expected a local MXC URL')
+    check(content.info === undefined || object(content.info))
+    const relation = content['m.relates_to']
+    check(
+      (relation === undefined || (object(relation) && relation.rel_type !== 'm.replace')) &&
+        !('m.new_content' in content),
+    )
+    return
+  }
   checkText(content)
   const relation = content['m.relates_to']
   check(relation === undefined || object(relation))
@@ -220,6 +232,7 @@ export function checkMessage(room: Room, sender: string, content: Content) {
   permit(original.sender === sender)
   check(
     original.type === MESSAGE &&
+      original.content.msgtype === 'm.text' &&
       !original.unsigned?.redacted_because &&
       !('m.new_content' in original.content),
     'Invalid edit target',
@@ -258,7 +271,13 @@ function send(ctx: RoomContext, room: Room) {
     )
     const content = { ...body }
     delete content.sender
-    if (target === MESSAGE) checkMessage(room, userId, content)
+    if (target === MESSAGE)
+      checkMessage(
+        room,
+        userId,
+        content,
+        ctx.mediaEnabled && !room.graph ? ctx.serverName : undefined,
+      )
     event = append(ctx, room, target, content)
   }
   data.transactions[key] = event.event_id

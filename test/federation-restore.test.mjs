@@ -74,3 +74,35 @@ test('restore rejects the wrong server, signer, pin, corrupt binding and storage
   await assert.rejects(verifyFederationRestore(snapshot), refused)
   await assert.rejects(host(storage).federation.ready(), /identity mismatch/)
 })
+
+test('media sharing checks strict restore before opening the room journal', async () => {
+  const base = createMemoryStorage()
+  let opened = false
+  const storage = {
+    ...base,
+    async read(key) {
+      if (key === serverName + '/rooms') opened = true
+      return base.read(key)
+    },
+  }
+  const chat = createMatrixServer({
+    serverName,
+    storage,
+    identity,
+    media: { store: {}, maxUploadSize: 1000 },
+    federation: { signer, peers: [peer], requireExistingIdentity: true },
+  })
+  await storage.compareAndSwap(
+    serverName + '/media/photo',
+    0,
+    JSON.stringify({ owner: '@alice:host.test', key: 'private' }),
+  )
+  const { access_token } = await chat.exchange('bob')
+  const response = await chat.handle(
+    new Request('https://host.test/_matrix/client/v1/media/download/host.test/photo', {
+      headers: { authorization: 'Bearer ' + access_token },
+    }),
+  )
+  assert.equal(response.status, 500)
+  assert.equal(opened, false)
+})

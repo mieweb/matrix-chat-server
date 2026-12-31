@@ -5,6 +5,12 @@
 collection uses the host's MongoDB connection. No collection mutation
 methods, publication, public sign-up or federation are enabled by the example.
 
+For media, add the host's `media` store and size limit to `options` in
+[`server/main.js`](server/main.js). The [HTTP adapter](server/mount.mjs)
+then mounts `/_matrix/media` for uploads and streams authenticated downloads
+under `/_matrix/client/v1/media`. Mount it before body parsers so the media
+store receives the original bytes. Keep blob storage separate from `matrix_state`.
+
 ## Verify a packed build
 
 Install Node 24, npm and the Meteor CLI. From the package root run

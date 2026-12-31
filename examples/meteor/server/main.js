@@ -3,6 +3,7 @@ import { Meteor } from 'meteor/meteor'
 import { Mongo } from 'meteor/mongo'
 import { WebApp } from 'meteor/webapp'
 import { createDocumentStorage, createMatrixServer } from '@mieweb/matrix-chat-server'
+import { mountMatrix } from './mount.mjs'
 
 Accounts.config({ forbidClientAccountCreation: true })
 const rows = new Mongo.Collection('matrix_state', { defineMutationMethods: false })
@@ -12,7 +13,7 @@ function localPart(userId) {
   return /^[a-z0-9._+-]+$/.test(userId) ? userId : '=' + Buffer.from(userId).toString('hex')
 }
 
-const chat = createMatrixServer({
+const options = {
   serverName: 'hospital.example.org',
   storage: createDocumentStorage(rows.rawCollection()),
   federation: false,
@@ -27,31 +28,13 @@ const chat = createMatrixServer({
       ))
     },
   },
-})
+}
+const chat = createMatrixServer(options)
+mountMatrix(WebApp.handlers, chat.handle, options)
 
 Meteor.methods({
   async 'matrix.exchange'() {
     if (!this.userId) throw new Meteor.Error(401, 'Sign in first')
     return chat.exchange(this.userId)
   },
-})
-
-WebApp.handlers.use('/_matrix/client', async (req, res) => {
-  const controller = new AbortController()
-  res.once('close', () => controller.abort())
-  const headers = new Headers()
-  for (const name of ['authorization', 'content-type']) {
-    if (req.headers[name]) headers.set(name, req.headers[name])
-  }
-  const response = await chat.handle(
-    new Request('http://localhost/_matrix/client' + req.url, {
-      method: req.method,
-      headers,
-      signal: controller.signal,
-      body: ['GET', 'HEAD'].includes(req.method) ? undefined : req,
-      duplex: 'half',
-    }),
-  )
-  res.writeHead(response.status, Object.fromEntries(response.headers))
-  res.end(Buffer.from(await response.arrayBuffer()))
 })

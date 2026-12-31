@@ -295,6 +295,7 @@ export function timeline<S>(
       if (method === 'PUT' && data.rooms.some((r) => r.graph && r.id === path[1]))
         await native?.api.ready()
       const result = handleRoom({
+        mediaEnabled: !!options.media,
         data,
         method,
         path,
@@ -330,5 +331,5 @@ export function timeline<S>(
       await delay(conflicts * 2, undefined, { signal })
     }
   }
-  return { route, deliverPending: delivery(options, read, commit, isActive) }
+  return { route, read, deliverPending: delivery(options, read, commit, isActive) }
 }
