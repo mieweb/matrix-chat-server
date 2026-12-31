@@ -7,6 +7,8 @@ import type { Storage } from './storage.js'
 export interface State extends RoomData {
   notices?: NoticeRow[]
   invitations?: import('./federation/membership.js').Invitation[]
+  /** Retain signed denials until verified history installs the first room graph. */
+  bootstrapWithdrawals?: Record<string, Record<string, import('./federation/pdu.js').Pdu>>
   roomReceipts?: Record<string, string>
   positions: Record<string, number>
 }

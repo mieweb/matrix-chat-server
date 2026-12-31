@@ -1,12 +1,13 @@
 import type { Content, Room } from '../model.js'
 import type { roomStore, State } from '../room-store.js'
+import { retireNotices } from '../notifications.js'
 import { resolvedState } from './state-resolution.js'
 import { membership } from '../rooms.js'
 import { userParts } from './devices.js'
 import { fetchHistory } from './history.js'
-import { allowedMembership, applyMembership, member } from './member-events.js'
+import { allowedMembership, applyMembership, hasResident, member } from './member-events.js'
 import { countersignPdu, eventId, signPdu, verifyPdu, type Pdu, type PduInput } from './pdu.js'
-import { requireRoom, template, type roomSetup } from './room-graph.js'
+import { checkAuth, requireRoom, template, type roomSetup } from './room-graph.js'
 import type { Signer } from './signing.js'
 import type { connection } from './transport.js'
 
@@ -72,22 +73,54 @@ export function pendingWithdrawal(data: State, origin: string, events: Pdu[]) {
   if (events.length !== 1 || userParts(event.sender).server !== origin) return
   const pending = withdrawnJoin(data, event)
   if (!pending?.reply) return
-  // On a resident host normal authorization must process the kick for the
-  // other accounts. The special case only covers an uninstalled join.
   const room = data.rooms.find((r) => r.id === event.room_id)
+  const join = eventId(pending.reply)
+  if (room && (!room.graph?.dynamic || room.graph.links[join])) return
+  // Prefer verified backfill whenever another resident can still read history.
+  // Their local grant can be stale if both removals are in the same FIFO.
+  const resident = room && hasResident(room, userParts(event.state_key).server)
+  return { pending, join, graph: room?.graph, resident }
+}
+
+// The creator can revoke one local account even when the recipient
+// can no longer backfill a missing parent. Both signatures are verified by
+// receive. Check the exact existing grant and the immutable power policy.
+// This evidence cannot authorize another event or become a graph head.
+export function gapWithdrawal(data: State, server: string, origin: string, events: Pdu[]) {
+  const [event] = events
   if (
-    room &&
-    (!room.graph?.dynamic ||
-      room.graph.links[eventId(pending.reply)] ||
-      resolvedState(room).some(
-        (e) =>
-          e.type === member &&
-          e.content.membership === 'join' &&
-          userParts(e.state_key).server === userParts(event.state_key).server,
-      ))
+    events.length !== 1 ||
+    event.type !== member ||
+    event.content.membership !== 'leave' ||
+    event.sender === event.state_key ||
+    userParts(event.state_key).server !== server ||
+    userParts(event.sender).server !== origin
   )
     return
-  return pending
+  const room = data.rooms.find((r) => r.id === event.room_id)
+  const graph = room?.graph
+  if (
+    !room ||
+    !graph?.dynamic ||
+    event.sender !== room.creator ||
+    !event.prev_events.some((id) => !graph.links[id])
+  )
+    return
+  const before = { ...room, graph: undefined, events: resolvedState(room) }
+  const grant = before.events.find(
+    (e) => e.type === member && e.content.membership === 'join' && e.state_key === event.state_key,
+  )
+  if (!grant || !event.auth_events.includes(grant.event_id)) return
+  const join = grant.event_id
+  const previous = graph.withdrawals?.[join]
+  checkAuth(before, event)
+  requireRoom(
+    allowedMembership(before, event) &&
+      event.depth > graph.links[join].depth &&
+      event.prev_events.every((id) => !graph.links[id] || graph.links[id].depth < event.depth) &&
+      (!previous || eventId(previous) === eventId(event)),
+  )
+  return { graph, join }
 }
 
 function makeEvent(room: Room, sender: string, target: string, action: Action) {
@@ -118,6 +151,8 @@ function publish(room: Room, pdu: Pdu, server: string, data: State, position: nu
   const graph = room.graph!
   const before = graph.destinations
   applyMembership(room, pdu, server)
+  if (pdu.content.membership === 'leave' && membership(room, pdu.state_key!) === 'leave')
+    retireNotices(data, pdu)
   const id = eventId(pdu)
   data.positions[id] = position
   for (const destination of before) graph.pending.push({ destination, eventId: id, pdu })
@@ -358,13 +393,18 @@ export function dynamicMembership(
         let room = data.rooms.find((r) => r.id === id)
         if (!room) {
           room = base
+          if (data.bootstrapWithdrawals?.[id]) {
+            room.graph!.withdrawals = data.bootstrapWithdrawals[id]
+            delete data.bootstrapWithdrawals[id]
+          }
           data.rooms.push(room)
           for (const e of room.events) data.positions[e.event_id] = position
         }
         requireRoom(room.graph?.dynamic && room.graph.base === base.graph!.base)
         await applyBatch(data, position, events.slice(6))
         requireRoom(
-          room.graph.links[ref] &&
+          !Object.values(room.graph.withdrawals ?? {}).some((kick) => kick.state_key === user) &&
+            room.graph.links[ref] &&
             room.graph.links[eventId(entry.invite)] &&
             membership(room, user) === 'join',
         )

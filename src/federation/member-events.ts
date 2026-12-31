@@ -32,6 +32,15 @@ export function allowedMembership(room: Room, event: MemberEvent) {
   }
 }
 
+export function hasResident(room: Room, server: string) {
+  return roomState(room).some(
+    (e) =>
+      e.type === member &&
+      e.content.membership === 'join' &&
+      userParts(e.state_key).server === server,
+  )
+}
+
 export function refreshDestinations(room: Room, server: string) {
   const hosts = new Set(
     roomState(room)

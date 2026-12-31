@@ -9,6 +9,8 @@ import type { Signer } from './signing.js'
 
 export interface Graph {
   dynamic?: boolean
+  /** Deny access for the exact local invite or join until an authorized backfill installs this kick. */
+  withdrawals?: Record<string, Pdu>
   softFailed?: Record<string, true>
   /** Exact signed events retained for authenticated history reads. Older stores have links only. */
   pdus?: Record<string, Pdu>
@@ -100,15 +102,19 @@ export function signNext(
   return signPdu(template(room, event), server, signer)
 }
 
-export function checkLinks(room: Room, pdu: Pdu) {
-  const before = beforeEvent(room, pdu.prev_events)
+export function checkAuth(before: Room, pdu: Pdu) {
   const auth = authIds(before, pdu)
   requireRoom(
-    pdu.room_id === room.id &&
-      pdu.depth === depth(room, pdu.prev_events) &&
+    pdu.room_id === before.id &&
       auth.length === pdu.auth_events.length &&
       auth.every((id) => pdu.auth_events.includes(id)),
   )
+}
+
+export function checkLinks(room: Room, pdu: Pdu) {
+  const before = beforeEvent(room, pdu.prev_events)
+  checkAuth(before, pdu)
+  requireRoom(pdu.depth === depth(room, pdu.prev_events))
   return before
 }
 

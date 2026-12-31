@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isDeepStrictEqual, promisify } from 'node:util'
@@ -89,6 +91,24 @@ async function installation(t, name) {
     async denied(id) {
       const { status } = await page(id)
       assert.ok(status === 403 || status === 404, 'Unjoined room returned HTTP ' + status)
+    },
+    async deniedSend(id) {
+      const { status } = await app.request(
+        path(id) + '/send/m.room.message/' + crypto.randomUUID(),
+        { msgtype: 'm.text', body: 'Stale send' },
+        session.access_token,
+        'PUT',
+      )
+      assert.ok(status === 403 || status === 404, 'Unjoined room accepted HTTP ' + status)
+    },
+    storedMessages(...bodies) {
+      const db = new DatabaseSync(join(dir, 'chat.sqlite'), { readOnly: true })
+      try {
+        const stored = db.prepare('SELECT 1 FROM matrix_state WHERE instr(data, ?) LIMIT 1')
+        return bodies.filter((body) => stored.get(body))
+      } finally {
+        db.close()
+      }
     },
     async people(id) {
       const result = await get('/api/people?roomId=' + encodeURIComponent(id))
@@ -364,10 +384,8 @@ test(
   },
 )
 
-test(
-  'a retired introduction cannot strand deliveries to the same peer in another room',
-  { timeout: 120000 },
-  async (t) => {
+function retiredIntroduction({ missedPredecessor }) {
+  return async (t) => {
     const peers = await Promise.all(['Alice', 'Bob', 'Carol'].map((name) => installation(t, name)))
     const [alice, bob, carol] = peers
     try {
@@ -392,9 +410,18 @@ test(
       await eventually(() => alice.contents(design), ['First sketch', 'Second sketch'])
       await bob.stop()
 
+      const reviewed = ['First sketch', 'Second sketch', 'Review before removal']
+      if (missedPredecessor) {
+        // Carol's message reaches Alice but cannot reach Bob. The removal
+        // therefore refers to an event Bob never received.
+        await carol.cli('talk', '--room', design, 'Review before removal')
+        assert.equal((await retry(carol)).pending, 1)
+        await eventually(() => alice.contents(design), reviewed)
+      }
       await alice.cli('remove', '--room', design, '--member', bob.user)
       await eventually(() => carol.people(design), ['Alice', 'Carol'])
-      await retry(carol)
+      if (missedPredecessor) await eventually(async () => (await retry(carol)).pending, 0)
+      else await retry(carol)
       await bob.restart()
       await bob.rooms(ops)
       await bob.denied(design)
@@ -404,8 +431,44 @@ test(
       await bob.cli('talk', '--room', ops, 'Handoff')
       await eventually(async () => (await retry(bob)).pending, 0)
       await eventually(() => carol.contents(ops), ['Schedule', 'Handoff'])
+
+      if (!missedPredecessor) return
+      await alice.cli('talk', '--room', design, 'After removal')
+      await eventually(async () => (await carol.contents(design)).at(-1), 'After removal')
+      // Check the offline database before reopening Bob's exclusive profile.
+      await bob.stop()
+      assert.deepEqual(
+        bob.storedMessages('First sketch', 'Review before removal', 'After removal'),
+        ['First sketch'],
+      )
+      await bob.restart()
+      await bob.rooms(ops)
+      await bob.denied(design)
+      await bob.deniedSend(design)
+
+      // A new owner-approved invitation authorizes a fresh join.
+      assert.equal(await share(alice, bob, design, () => bob.denied(design)), design)
+      await bob.rooms(design, ops)
+      const history = [...reviewed, 'After removal']
+      await eventually(() => bob.contents(design), history)
+      await bob.cli('talk', '--room', design, 'Back by invitation')
+      await eventually(() => alice.contents(design), [...history, 'Back by invitation'])
+      await eventually(async () => (await retry(bob)).pending, 0)
+      assert.deepEqual(await carol.contents(ops), ['Schedule', 'Handoff'])
     } finally {
       await Promise.all(peers.map((peer) => peer.stop()))
     }
-  },
+  }
+}
+
+test(
+  'a retired introduction cannot strand deliveries to the same peer in another room',
+  { timeout: 120000 },
+  retiredIntroduction({ missedPredecessor: false }),
+)
+
+test(
+  'a retired introduction recovers after the removed server missed a predecessor offline',
+  { timeout: 120000 },
+  retiredIntroduction({ missedPredecessor: true }),
 )

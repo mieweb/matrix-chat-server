@@ -87,6 +87,7 @@ export async function membershipHosts(t) {
       h.chat = createMatrixServer({
         serverName,
         storage,
+        push: h.push,
         identity: {
           authenticate: (id) => ({ id }),
           isActive: (name) => [id, 'other'].includes(name) && !h.retired,

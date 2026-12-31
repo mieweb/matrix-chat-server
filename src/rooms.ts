@@ -1,3 +1,4 @@
+import { clientEvent } from './federation/pdu.js'
 import { resolvedState } from './federation/state-resolution.js'
 import { randomBytes } from 'node:crypto'
 import { MatrixError } from './errors.js'
@@ -28,14 +29,24 @@ function localTarget(ctx: RoomContext, target: unknown) {
 }
 
 export function membership(room: Room, userId: string): string | undefined {
-  const events = room.graph?.dynamic ? resolvedState(room) : room.events
+  const events = room.graph?.dynamic ? roomState(room) : room.events
   const value = events.findLast((e) => e.type === MEMBER && e.state_key === userId)?.content
     .membership
   return typeof value === 'string' ? value : undefined
 }
 
 export function roomState(room: Room): RoomEvent[] {
-  if (room.graph?.dynamic) return resolvedState(room)
+  if (room.graph?.dynamic) {
+    const state = resolvedState(room)
+    const { withdrawals } = room.graph
+    if (!withdrawals) return state
+    // A missing predecessor prevents graph admission, never revocation.
+    // Historical authorization still uses the unmodified causal state.
+    return state.map((e) => {
+      const kick = withdrawals[e.event_id]
+      return kick ? clientEvent(kick) : e
+    })
+  }
   const latest = new Map<string, RoomEvent>()
   for (const event of room.events) {
     if (event.state_key !== undefined)

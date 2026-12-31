@@ -20,6 +20,15 @@ export interface NoticeRow extends ReviewNotice {
   pending: boolean
   lease?: { owner: string; expires: number }
 }
+// Pending review notices belong to the account’s original grant. A later
+// invitation must not reactivate them, even if no worker ran while offline.
+export function retireNotices(data: State, leave: Pick<RoomEvent, 'room_id' | 'state_key'>) {
+  if (data.notices)
+    data.notices = data.notices.filter(
+      (notice) => notice.roomId !== leave.room_id || notice.recipient !== leave.state_key,
+    )
+}
+
 export async function recordNotices(
   data: State,
   event: RoomEvent,

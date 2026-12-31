@@ -222,20 +222,21 @@ test(
     await capture(page, 'multiple-rooms')
 
     const member = (await secondHost.wait(/^Peer\s+Sam\s+(@\S+)/m))[1]
-    execFileSync(process.execPath, [
-      binary,
-      'remove',
-      '--room',
-      second,
-      '--member',
-      member,
-      '--data-dir',
-      host.dataDir,
-    ])
+    // Sam is offline for the event immediately before the kick. On
+    // reconnection the browser must leave the room without receiving it.
+    const hostCommand = (...args) =>
+      execFileSync(process.execPath, [binary, ...args, '--data-dir', host.dataDir])
+    const peer = member.slice(member.indexOf(':') + 1)
+    hostCommand('pause', '--peer', peer)
+    await send(host.page, 'While Sam was offline')
+    await expect(messages(page)).toHaveCount(1)
+    hostCommand('remove', '--room', second, '--member', member)
+    hostCommand('resume', '--peer', peer)
     await expect(choose).toHaveValue(local)
     await expect(choose.locator('option')).toHaveCount(3)
     await expect(page.getByText(/no longer have access/)).toBeVisible()
     await expect(messages(page)).toHaveCount(0)
+    await capture(page, 'removed-offline')
     await choose.selectOption(first)
     await expect(messages(page).first()).toContainText(question)
     await expect(messages(page)).toHaveCount(1)

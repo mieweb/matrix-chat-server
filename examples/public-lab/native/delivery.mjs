@@ -37,8 +37,8 @@ export function delivery(storage, runtime, destinations, paused = () => false) {
         task.again = false
         try {
           const chat = runtime(scope, expires)
-          const count = await chat.federation.flush(destination)
-          if (!task.again && count < 50) return workers.delete(id)
+          const { full } = await chat.federation.flushBatch(destination)
+          if (!task.again && !full) return workers.delete(id)
           task.timer = setTimeout(drain, 5).unref()
         } catch {
           // One unavailable peer must not block the two healthy peers.
