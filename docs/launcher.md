@@ -1,6 +1,6 @@
 # Start SuperChat with mxchat
 
-Use Node.js 24 or later. The launcher is a private pilot for synthetic messages. Build it once with the [SuperChat UI checkout](https://github.com/mieweb/ui/tree/726b10f6b02dfe131e2ac79d4ed79dbd94cbf2e9) at that revision, dependencies installed and its distribution built. The UI directory must contain `dist/components/SuperChat/index.js` and `dist/styles.css`.
+Use Node.js 24 or later. The launcher is a private pilot for synthetic messages. Build it once with the [SuperChat UI checkout](https://github.com/mieweb/ui/tree/44cde38394b76fc2c88880485a40dc128d1d6e34) at that revision, dependencies installed and its distribution built. The UI directory must contain `dist/components/SuperChat/index.js` and `dist/styles.css`.
 
 ```sh
 npm ci
@@ -13,7 +13,7 @@ The browser opens on this computer. Pick a display name. Open the printed URL in
 
 To [host or join a group conversation](launcher-pairing.md), start with `mxchat invite --anon --room design` on the owner’s computer and `mxchat join --anon` on the guest’s. Each server keeps its own copy of the shared history. You can host and join several rooms from the same profile.
 
-To see [Open Graph cards](link-previews.md), start with `npm run chat -- --anon --link-previews`. Send a public HTTPS link without a query or fragment. Opening the conversation may contact that site from this computer. Leave the flag off for private or offline rooms.
+To see [Open Graph cards](link-previews.md), start with `npm run chat -- --anon --link-previews`. Paste `https://www.enterprisehealth.com` and choose URL only, Text or Image before sending. Opening the conversation may contact that site from this computer. Leave the flag off for private or offline rooms.
 
 ## Private package verification
 
