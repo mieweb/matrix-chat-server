@@ -42,7 +42,7 @@ async function host(t, { urlPreview = true, authorize } = {}) {
 // HTML parsing, thumbnail encoding and cache admission in the test.
 function upstream(
   t,
-  { src = image, type = 'image/png', body = png(), status = 200, headers } = {},
+  { src = image, type = 'image/png', body = png(), status = 200, headers, onImage } = {},
 ) {
   const html = Buffer.from(`<head><title>${title}</title>
     <meta property="og:image" content="${src}">
@@ -54,6 +54,7 @@ function upstream(
       new Writable({
         final(done) {
           const document = url.href === page
+          if (!document) onImage?.()
           const response = Readable.from([document ? html : body])
           response.statusCode = document ? 200 : status
           response.headers = document
@@ -123,6 +124,16 @@ test('Fastify serves a private JPEG after a shared public lookup and expires the
   await get('sam', path, 404)
   assert.notEqual(thumbnail((await get('sam')).json()), path)
   assert.equal(requests.callCount(), 4)
+})
+
+test('the overall deadline preserves page text while a thumbnail is pending', async (t) => {
+  const get = await host(t)
+  const deadline = new AbortController()
+  const timeout = AbortSignal.timeout
+  t.mock.method(AbortSignal, 'timeout', (ms) => (ms === 5000 ? deadline.signal : timeout(ms)))
+  const requests = upstream(t, { onImage: () => deadline.abort() })
+  assert.deepEqual((await get('sam')).json(), { 'og:title': title })
+  assert.equal(requests.callCount(), 2)
 })
 
 test('a text lookup grants no access to an existing image and never fetches another image', async (t) => {

@@ -25,6 +25,7 @@ export function previewCache(serverName: string) {
     {
       controller: AbortController
       result: Promise<Entry | Card>
+      fallback: Card
       readers: number
     }
   >()
@@ -50,7 +51,7 @@ export function previewCache(serverName: string) {
   async function shared(
     page: string,
     signal: AbortSignal,
-    load: (signal: AbortSignal) => Promise<Card>,
+    load: (signal: AbortSignal, fallback: Card) => Promise<Card>,
   ) {
     for (const item of entries.values()) {
       if (item.expires <= Date.now()) entries.delete(item.id)
@@ -59,15 +60,18 @@ export function previewCache(serverName: string) {
     let job = pending.get(page)
     if (!job) {
       const controller = new AbortController()
-      const result = load(controller.signal).then((card) =>
+      // Each reader has its own deadline. Preserve the page text for a reader
+      // that times out while a later reader can still get the image.
+      const fallback: Card = { fields: {} }
+      const result = load(controller.signal, fallback).then((card) =>
         controller.signal.aborted ? { fields: {} } : store(card, page),
       )
-      job = { controller, result, readers: 0 }
+      job = { controller, result, fallback, readers: 0 }
       pending.set(page, job)
     }
     job.readers++
     try {
-      return await Promise.race([job.result, once(signal, 'abort').then(() => ({ fields: {} }))])
+      return await Promise.race([job.result, once(signal, 'abort').then(() => job.fallback)])
     } finally {
       if (!--job.readers) {
         pending.delete(page)

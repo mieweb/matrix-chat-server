@@ -124,6 +124,7 @@ export async function openGraph(
   url: URL,
   signal: AbortSignal,
   mode: 'text' | 'image',
+  onText?: (page: UrlPreview) => void,
 ): Promise<UrlPreview | null> {
   const result = await download(url, signal, 'text/html', page)
   if (!result) return null
@@ -131,6 +132,7 @@ export async function openGraph(
   if (mode !== 'image' || !imageUrl || imageUrl.length > 2048) return text
   const target = URL.parse(imageUrl, url)
   if (!target || !canPreviewLink(target.href)) return text
+  onText?.(text)
   // A slow image should not hold a useful text preview until the overall deadline.
   const imageSignal = AbortSignal.any([signal, AbortSignal.timeout(3000)])
   const image = await download(target, imageSignal, acceptImages, raster)

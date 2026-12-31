@@ -48,20 +48,25 @@ function text(value: unknown, limit: number) {
   return Array.from(plain).slice(0, limit).join('') || undefined
 }
 
-async function card(
-  preview: UrlPreview | null,
-  mode: 'text' | 'image',
-  signal: AbortSignal,
-): Promise<Card> {
+function textCard(preview: UrlPreview | null): Card {
   const title = text(preview?.title, 180)
   if (!title) return { fields: {} }
-  const result: Card = {
+  return {
     fields: {
       'og:title': title,
       'og:description': text(preview?.description, 360),
       'og:site_name': text(preview?.siteName, 80),
     },
   }
+}
+
+async function card(
+  preview: UrlPreview | null,
+  mode: 'text' | 'image',
+  signal: AbortSignal,
+): Promise<Card> {
+  const result = textCard(preview)
+  if (!result.fields['og:title']) return result
   const input = preview?.image
   if (mode === 'image' && input?.bytes instanceof Uint8Array) {
     const image = await thumbnail(input.bytes, input.type, signal)
@@ -122,16 +127,19 @@ export function urlPreviews(option: boolean | UrlPreviewResolver | undefined, se
     try {
       signal.throwIfAborted()
       if (option === true && mode === 'image') {
-        const result = await cache.shared(url.href, signal, async (shared) =>
-          card(await openGraph(url, shared, mode), mode, shared),
-        )
+        const result = await cache.shared(url.href, signal, async (shared, fallback) => {
+          const preview = await openGraph(url, shared, mode, (page) => {
+            fallback.fields = textCard(page).fields
+          })
+          return card(preview, mode, shared)
+        })
         return cache.grant(result, userId)
       }
+      const cancelled = once(signal, 'abort').then(() => null)
       const work =
         typeof option === 'function'
           ? option(url, { userId, ts, signal, mode })
           : openGraph(url, signal, mode)
-      const cancelled = once(signal, 'abort').then(() => null)
       const result = await card(await Promise.race([work, cancelled]), mode, signal)
       return cache.grant(cache.store(result), userId)
     } catch {
