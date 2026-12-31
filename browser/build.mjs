@@ -6,5 +6,6 @@ await buildPanel({
   target: join(import.meta.dirname, '../dist/browser'),
   base: '/',
   title: 'SuperChat',
+  includeLicenses: true,
   status: 'Opening room…',
 })

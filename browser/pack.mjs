@@ -29,6 +29,11 @@ try {
     bundledDependencies: ['openid-client'],
     bin: { mxchat: 'cli/mxchat.mjs' },
   }
+  // SuperChat comes from a built checkout. Its CSS bypasses Vite's JS bundle.
+  const ui = process.env.MIEWEB_UI_PATH
+  cpSync(join(ui, 'LICENSE'), join(stage, 'LICENSES/mieweb-ui.txt'))
+  cpSync(join(ui, 'node_modules/tailwindcss/LICENSE'), join(stage, 'LICENSES/tailwindcss.txt'))
+  cpSync('dist/browser/licenses.md', join(stage, 'LICENSES/browser.md'))
   // Sibling guides stay available offline. Only links out of docs/ need
   // the source checkout. Builds from a source archive lack Git metadata.
   mkdirSync(join(stage, 'docs'))
