@@ -19,13 +19,17 @@ function png() {
   return source.get_bytes()
 }
 
-async function host(t, { urlPreview = true, authorize } = {}) {
-  const chat = createMatrixServer({
+function server({ urlPreview = true, authorize } = {}) {
+  return createMatrixServer({
     serverName,
     storage: createMemoryStorage(),
     identity: { authenticate: (id) => ({ id }), isActive: () => true, authorize },
     urlPreview,
   })
+}
+
+async function host(t, options) {
+  const chat = server(options)
   const app = Fastify()
   t.after(() => app.close())
   await app.register(chat.fastify())
@@ -134,6 +138,21 @@ test('the overall deadline preserves page text while a thumbnail is pending', as
   const requests = upstream(t, { onImage: () => deadline.abort() })
   assert.deepEqual((await get('sam')).json(), { 'og:title': title })
   assert.equal(requests.callCount(), 2)
+})
+
+test('a disconnected reader cancels the last pending image request without a card', async (t) => {
+  const controller = new AbortController()
+  const requests = upstream(t, { onImage: () => controller.abort() })
+  const chat = server()
+  const token = (await chat.exchange('sam')).access_token
+  const response = await chat.handle(
+    new Request('https://' + serverName + lookup, {
+      headers: { authorization: 'Bearer ' + token },
+      signal: controller.signal,
+    }),
+  )
+  assert.equal(requests.calls[1].arguments[1].signal.aborted, true)
+  assert.deepEqual(await response.json(), {})
 })
 
 test('a text lookup grants no access to an existing image and never fetches another image', async (t) => {

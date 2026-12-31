@@ -133,7 +133,7 @@ export function urlPreviews(option: boolean | UrlPreviewResolver | undefined, se
           })
           return card(preview, mode, shared)
         })
-        return cache.grant(result, userId)
+        return requestSignal.aborted ? {} : cache.grant(result, userId)
       }
       const cancelled = once(signal, 'abort').then(() => null)
       const work =
