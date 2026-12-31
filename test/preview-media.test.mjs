@@ -140,19 +140,37 @@ test('the overall deadline preserves page text while a thumbnail is pending', as
   assert.equal(requests.callCount(), 2)
 })
 
-test('a disconnected reader cancels the last pending image request without a card', async (t) => {
-  const controller = new AbortController()
-  const requests = upstream(t, { onImage: () => controller.abort() })
-  const chat = server()
+async function readCard(chat, signal) {
   const token = (await chat.exchange('sam')).access_token
   const response = await chat.handle(
     new Request('https://' + serverName + lookup, {
       headers: { authorization: 'Bearer ' + token },
-      signal: controller.signal,
+      signal,
     }),
   )
+  return response.json()
+}
+
+test('a disconnected reader cancels the last pending image request without a card', async (t) => {
+  const controller = new AbortController()
+  const requests = upstream(t, { onImage: () => controller.abort() })
+  const result = await readCard(server(), controller.signal)
   assert.equal(requests.calls[1].arguments[1].signal.aborted, true)
-  assert.deepEqual(await response.json(), {})
+  assert.deepEqual(result, {})
+})
+
+test('disconnect during application thumbnail processing discards the whole card', async () => {
+  const controller = new AbortController()
+  const chat = server({
+    urlPreview: async () => {
+      // The resolver finishes before the next turn, while the worker is still running.
+      setImmediate(() => controller.abort())
+      return { title, image: { type: 'image/png', bytes: png() } }
+    },
+  })
+  const result = await readCard(chat, controller.signal)
+  assert.equal(controller.signal.aborted, true)
+  assert.deepEqual(result, {})
 })
 
 test('a text lookup grants no access to an existing image and never fetches another image', async (t) => {
