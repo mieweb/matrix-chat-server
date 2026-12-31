@@ -60,7 +60,23 @@ This pilot implements creator-managed membership for native peers using the same
 
 Retry the same join. The joining server saved the signed reply before sending it. A delayed response cannot use an earlier invitation to authorize a new membership. If the creator removes the user before the joining server installs the room, the signed removal for that exact pending join cancels it without granting history. A new invitation is required.
 
-If another transaction is already blocking the ordered queue ahead of that removal, the pilot does not skip it. Keep the queue intact and inspect both stores. Restoring an authorized snapshot may be necessary. The [interrupted join tests](../test/membership-rejoin.test.mjs) exercise a removal as the next transaction, including a lost receipt and restarts.
+The sender rechecks the destination’s membership before sending a queued room event. When its last account has left, the sender cancels undelivered content for that room and still sends the departure. A valid earlier transaction for another room must receive its acknowledgement before delivery advances. The [interrupted join tests](../test/membership-rejoin.test.mjs) and [queue tests](../test/removal-gap.test.mjs) cover lost responses, a blocked send and duplicate delivery after restart.
+
+### When the removed server missed an event
+
+Alice hosts Design. Bob goes offline. Carol posts a message and Alice removes Bob before he receives it. Alice’s signed removal refers to Carol’s message. Bob’s server cannot fetch that message after losing access.
+
+1. The receiver verifies a single signed removal sent directly by the room creator’s server. It checks the local target, creator, room, power policy, authorization references, known depths and the exact signed join being withdrawn.
+2. The receiver stores the signed removal separately from the event graph, keyed by that join. It commits the receipt and sync position together. The evidence can only revoke access. It cannot supply a missing parent, establish a new graph head or authorize a later message.
+3. Bob’s client receives a leave through incremental `/sync`. Design disappears from `/joined_rooms`. Reads, writes and pending review notifications for Bob stop. Previously delivered data can remain on disk. Other accounts keep their own grants. Another local member who is still joined can repair the history normally.
+4. If Bob was the last local member, the host needs a fresh invitation and successful join before it can read shared history again. Normal backfill validates the signed graph, including the removal, before the new join takes effect. The new grant can include earlier messages under the shared-history policy. Replaying the old withdrawal cannot cancel it.
+
+### Operator recovery
+
+- Check the destination, peer pins and remaining members. Retry the same transaction after reconnecting. A failed request, unavailable store or invalid receipt leaves authorized work queued. Keep the signing identity, room store and outbox together across restarts.
+- Each cancellation in the native sender’s `<server>/federation/outbox` record maps a transaction ID to its signed departure event ID in `cancelledBy`. The sender keeps the deduplication ID. The return value from `flush` counts acknowledged sends only. A request already in flight at removal may have arrived.
+- For missing evidence, an unexpected signer, a mixed batch or an unresolved predecessor outside this case, preserve both stores, isolate the affected route and verify the [recovery checklist](operations.md) before resuming. Do not clear the queue, widen history access or manufacture a receipt. Keep dynamic membership enabled on the recovery worker.
+- Upgrade both peers. Older versions do not understand pending withdrawals. Never open an affected store with an older writer. Use a compatible [offline restore](federation-security.md) and reconcile later membership changes before serving clients again.
 
 ## Resolve a split
 

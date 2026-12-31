@@ -245,8 +245,11 @@ owner has introduced. The `pending` count covers the whole profile.
   user ID from `mxchat who --room design` and substitutes it for `FULL_MXID`
   in `mxchat remove --room design --member FULL_MXID`. Bob keeps his
   membership in `operations`. When all servers sync, Bob loses access to
-  `design` through the client. Copies already delivered cannot be erased.
-  Other members retain the historical signing key to verify past events.
+  `design` through the client. If Bob missed a message while offline, the
+  [signed removal](dynamic-membership.md#when-the-removed-server-missed-an-event)
+  ends access without fetching that message. Copies already delivered can
+  remain on disk. A fresh invitation and successful join can share the full
+  room history again. Other members retain the historical signing key to verify past events.
   That key alone cannot open a network connection or authorize new requests.
 - **Revoke a server across rooms.** Verify outstanding removals and delivery
   before disconnecting. `mxchat disconnect --peer SERVER` permanently
