@@ -456,21 +456,13 @@ export function sharedRooms(
         requireRoom(current && (pending.resident || !current.resident))
         data.invitations = data.invitations!.filter((entry) => entry !== current.pending)
         const id = events[0].room_id
-        // Another account's interrupted join may still bootstrap the room
-        // from a history ending before this kick. Keep the denial across it.
-        let withdrawals
-        if (current.graph) withdrawals = current.graph.withdrawals ??= {}
-        else if (
-          data.invitations.some(
-            (i) => i.invite.room_id === id && i.reply?.content.membership === 'join',
-          )
-        )
-          withdrawals = (data.bootstrapWithdrawals ??= {})[id] ??= {}
-        else if (data.bootstrapWithdrawals) delete data.bootstrapWithdrawals[id]
-        if (withdrawals) {
-          withdrawals[eventId(current.pending.invite)] = withdrawals[current.join] = events[0]
-          data.positions[eventId(events[0])] ??= position
-        }
+        // A make_join response can already be in flight before any other
+        // answer is saved. Keep the denial until verified history installs it.
+        const withdrawals = current.graph
+          ? (current.graph.withdrawals ??= {})
+          : ((data.bootstrapWithdrawals ??= {})[id] ??= {})
+        withdrawals[eventId(current.pending.invite)] = withdrawals[current.join] = events[0]
+        data.positions[eventId(events[0])] ??= position
         return true
       }
       for (const pdu of events)
