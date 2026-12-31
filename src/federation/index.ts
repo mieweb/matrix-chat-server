@@ -3,7 +3,7 @@ import { requestLimits, type FederationLimits } from './limits.js'
 import { membershipPath } from './membership.js'
 import { historyPath } from './history.js'
 import { sharedRooms } from './shared-rooms.js'
-import { outbox, queuedIds } from './outbox.js'
+import { deliveryBatchSize, outbox, queuedIds } from './outbox.js'
 import { eventId } from './pdu.js'
 import type { PushHook } from '../notifications.js'
 import { MatrixError } from '../errors.js'
@@ -230,6 +230,21 @@ export function federation(
       throw denied()
     })
   }
+  // A cancelled transaction consumes one slot but has no remote receipt.
+  // Let workers tell a full batch from a short one without counting it as sent.
+  async function flushBatch(destination: string) {
+    await ready()
+    const pending = queue(destination)
+    const batch = await pending.drain()
+    if (shared && batch.processed < deliveryBatchSize) {
+      await shared.transfer(destination, pending)
+      const next = await pending.drain(deliveryBatchSize - batch.processed)
+      batch.processed += next.processed
+      batch.sent += next.sent
+    }
+    return { ...batch, full: batch.processed === deliveryBatchSize }
+  }
+
   const enabled = config.deviceTypes?.length
   return {
     beforeRecovery: requireExistingIdentity ? ready : undefined,
@@ -247,15 +262,9 @@ export function federation(
         for (const id of staged ?? []) ids.add(id)
         return ids.size
       },
+      flushBatch,
       async flush(destination: string) {
-        await ready()
-        const pending = queue(destination)
-        // Drain the existing FIFO before copying more work. Full queues
-        // must always be able to make progress after reconnecting.
-        const { sent, processed } = await pending.drain()
-        if (!shared || processed >= 50) return sent
-        await shared.transfer(destination, pending)
-        return sent + (await pending.flush(50 - processed))
+        return (await flushBatch(destination)).sent
       },
     },
     route,

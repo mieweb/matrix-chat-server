@@ -4,6 +4,8 @@ import { MatrixError } from '../errors.js'
 import { roomStore } from '../room-store.js'
 import type { Storage } from '../storage.js'
 
+export const deliveryBatchSize = 50
+
 interface Transaction {
   id: string
   destination: string
@@ -118,7 +120,7 @@ export function outbox(
     })
   }
 
-  async function drain(limit = 50) {
+  async function drain(limit = deliveryBatchSize) {
     let sent = 0
     let processed = 0
     while (processed < limit) {

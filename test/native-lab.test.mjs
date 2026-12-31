@@ -91,9 +91,9 @@ test('restart retries a still-leased send without a further client write', async
   const runtime = (scope) => ({
     federation: {
       pending: async () => 1,
-      flush: async (destination) => {
+      flushBatch: async (destination) => {
         attempts.push([scope, destination, Date.now()])
-        return 0
+        return { full: false }
       },
     },
   })
@@ -182,9 +182,9 @@ test('restart bounds slow reads, skips idle workspaces and retries uncertain que
           if (scope === 'two') throw Error('Unavailable')
           return 0
         },
-        async flush() {
+        async flushBatch() {
           flushed.push(scope)
-          return 0
+          return { full: false }
         },
       },
     }),
@@ -327,9 +327,9 @@ test('a simulation expires without a browser, restoring only the affected worksp
     createMemoryStorage(),
     () => ({
       federation: {
-        flush: async (destination) => {
+        flushBatch: async (destination) => {
           calls.push(destination)
-          return 0
+          return { full: false }
         },
       },
     }),

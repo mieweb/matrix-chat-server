@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { membershipHosts } from './membership-hosts.mjs'
+import { delivery } from '../examples/public-lab/native/delivery.mjs'
 import { eventId, signPdu } from '../dist/federation/pdu.js'
 import { roomTransactionId } from '../dist/federation/outbox.js'
 
@@ -73,6 +74,35 @@ test('a lost join behind a failed send retires only revoked deliveries and keeps
   await sam.api.join(id, sam.user)
   await message(sam, id, 'New grant')
   assert.equal(await sam.flush(alice), 1)
+})
+
+test('one lab worker schedule drains a cancelled batch before a removal and another room', async (t) => {
+  const [alice, sam] = await membershipHosts(t)
+  const id = await shared(alice, sam)
+  const ops = await shared(alice, sam)
+  for (let i = 0; i < 51; i++) await message(alice, id, 'Cancelled ' + i)
+  await alice.api.kick(id, alice.user, sam.user)
+  const kick = (await alice.room(id)).graph.heads[0]
+  const handoff = await message(alice, ops, 'Handoff')
+  assert.equal(await alice.chat.federation.pending(), 53)
+  const cursor = (await sam.request('sync')).next_batch
+  const worker = delivery(alice.storage, () => alice.chat, [sam.serverName])
+  t.after(worker.close)
+  worker.schedule('workspace', Date.now() + 60000)
+  await t.waitFor(async () => assert.equal(await alice.chat.federation.pending(), 0), {
+    interval: 50,
+    timeout: 3000,
+  })
+  const { rooms } = await sam.request('sync?since=' + cursor)
+  assert.deepEqual(
+    rooms.leave[id].timeline.events.map((e) => e.event_id),
+    [kick],
+  )
+  assert.deepEqual(
+    rooms.join[ops].timeline.events.map((e) => e.event_id),
+    [handoff.event_id],
+  )
+  assert.ok(!(await sam.room(id)).events.some((e) => e.type === 'm.room.message'))
 })
 
 for (const redact of [false, true]) {

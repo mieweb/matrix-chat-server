@@ -16,7 +16,7 @@ import { recordNotices, retireNotices, type PushHook } from '../notifications.js
 import { fetchHistory, historyResponse, requirePartner } from './history.js'
 import { roomStore, type State } from '../room-store.js'
 import type { Storage } from '../storage.js'
-import { roomTransactionId, type outbox } from './outbox.js'
+import { deliveryBatchSize, roomTransactionId, type outbox } from './outbox.js'
 import { publicKey, type Signer } from './signing.js'
 import { clientEvent, eventId, verifyPdu, type Pdu } from './pdu.js'
 import { causalHistory, link, requireRoom, roomSetup, signNext } from './room-graph.js'
@@ -375,7 +375,7 @@ export function sharedRooms(
       // two senders cannot each strand a prerequisite behind a dependent
       // event in another room when both queues reconnect to a third host.
       .sort((a, b) => data.positions[a.eventId] - data.positions[b.eventId])
-      .slice(0, 50)
+      .slice(0, deliveryBatchSize)
     if (!batch.length) return
     const ids = new Set<string>()
     for (const tx of batch) {
