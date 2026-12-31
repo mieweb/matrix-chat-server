@@ -343,7 +343,7 @@ export function sharedRooms(
 
   // Check the leased FIFO head, including work transferred before a kick.
   // A remaining joined account on that destination still needs the event.
-  // Never suppress the signed departure itself or infer revocation from
+  // Never suppress a signed revocation of a join or infer revocation from
   // transport failures, missing storage or an unverified roster.
   async function cancelledBy(destination: string, pdu: Pdu) {
     const { data } = await store.read(pdu.room_id)
@@ -363,8 +363,21 @@ export function sharedRooms(
       pdu.type === member &&
       pdu.content.membership === 'leave' &&
       userParts(pdu.state_key).server === destination
-    )
-      return
+    ) {
+      // A decline only answers an invitation. Its own server already
+      // signed it and may never receive the now-cancelled invitation.
+      const decline =
+        pdu.sender === pdu.state_key &&
+        pdu.auth_events.some((ref) => {
+          const grant = room.graph!.pdus?.[ref]
+          return (
+            grant?.type === member &&
+            grant.state_key === pdu.state_key &&
+            grant.content.membership === 'invite'
+          )
+        })
+      if (!decline) return
+    }
     return departure.event_id
   }
 

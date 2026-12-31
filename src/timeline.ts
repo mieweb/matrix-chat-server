@@ -1,6 +1,6 @@
 import { clientEvent } from './federation/pdu.js'
 import type { federation } from './federation/index.js'
-import type { devices } from './federation/devices.js'
+import { userParts, type devices } from './federation/devices.js'
 import { roomStore, type State } from './room-store.js'
 import { createHash } from 'node:crypto'
 import { RECONFIRM, validReconfirmation } from './revisions.js'
@@ -84,6 +84,14 @@ async function sync(
     const state = roomState(room)
     const member = state.find((e) => e.type === 'm.room.member' && e.state_key === userId)
     if (!member) continue
+    // Pending remote invitations are projected by waiting above. A graph
+    // copy delivered to a co-resident can outlive a local decline.
+    if (
+      room.graph?.dynamic &&
+      member.content.membership === 'invite' &&
+      userParts(room.creator).server !== userParts(userId).server
+    )
+      continue
     if (await allowed('GET', ['rooms', room.id, 'messages']))
       visibleRooms.push({ room, member, state })
     else hidden.push(room.id)

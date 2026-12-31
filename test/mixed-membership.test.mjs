@@ -36,15 +36,17 @@ async function kickFirst(alice, sam, id, user) {
   })
 }
 
-async function otherReads(sam, id, status) {
+async function otherRequest(sam, path, status = 200) {
   const { access_token } = await sam.chat.exchange('other')
   const response = await sam.app.inject({
-    url: '/_matrix/client/v3/' + messages(id),
+    url: '/_matrix/client/v3/' + path,
     headers: { authorization: 'Bearer ' + access_token },
   })
   assert.equal(response.statusCode, status)
   return response.json()
 }
+
+const otherReads = (sam, id, status) => otherRequest(sam, messages(id), status)
 
 test('removing a pending join before the last resident keeps another room flowing', async (t) => {
   const [alice, sam] = await membershipHosts(t)
@@ -67,6 +69,32 @@ test('removing a pending join before the last resident keeps another room flowin
     ['Handoff'],
   )
 })
+
+for (const delivered of [false, true]) {
+  const state = delivered ? 'delivered' : 'queued'
+  test(`declining a ${state} invite does not block removal of the last resident`, async (t) => {
+    const [alice, sam] = await membershipHosts(t)
+    const other = '@other:' + sam.serverName
+    const id = await residentRoom(alice, sam)
+    const ops = await residentRoom(alice, sam)
+    await alice.api.invite(id, alice.user, other)
+    if (delivered) assert.equal(await alice.flush(sam), 1)
+    await sam.api.leave(id, other)
+    await alice.api.kick(id, alice.user, sam.user)
+    const handoff = await send(alice, ops, 'Handoff')
+    await alice.flush(sam)
+    assert.equal(await alice.chat.federation.pending(), 0)
+    await sam.request(messages(id), 'GET', undefined, 403)
+    const { chunk } = await sam.request(messages(ops))
+    assert.ok(chunk.some((event) => event.event_id === handoff.event_id))
+    assert.equal((await otherRequest(sam, 'sync')).rooms.invite[id], undefined)
+    await otherReads(sam, id, 403)
+    await alice.api.invite(id, alice.user, other)
+    await sam.api.join(id, other)
+    await otherReads(sam, id, 200)
+    await sam.request(messages(id), 'GET', undefined, 403)
+  })
+}
 
 test('an already delivered invite stays withdrawn until a fresh invitation and rejoin', async (t) => {
   const [alice, sam] = await membershipHosts(t)
