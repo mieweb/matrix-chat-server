@@ -98,7 +98,8 @@ async function page(response: IncomingMessage, type: MIMEType) {
     parser.tokenizer.write(decoder.decode(bytes, { stream: true }), false)
     if (complete || !remaining) break
   }
-  if (!complete) parser.tokenizer.write(decoder.decode(), true)
+  // A byte cap can split a valid UTF-8 sequence. Flush only at EOF.
+  if (!complete) parser.tokenizer.write(remaining ? decoder.decode() : '', true)
   return metadata(parser.headElement)
 }
 

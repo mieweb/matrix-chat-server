@@ -102,6 +102,17 @@ test('split HTML, comments and script text cannot move the preview into the body
   )
 })
 
+test('the HTML byte limit preserves earlier metadata if it splits a UTF-8 character', async (t) => {
+  const head = '<head><title>Café</title>'
+  const padding = ' '.repeat(128 * 1024 - Buffer.byteLength(head) - 1)
+  assert.deepEqual(await preview(t, head + padding + 'é</head>'), { 'og:title': 'Café' })
+})
+
+test('an incomplete UTF-8 sequence at actual EOF still rejects the page', async (t) => {
+  const head = Buffer.from('<head><title>Café</title>é')
+  assert.deepEqual(await preview(t, head.subarray(0, -1)), {})
+})
+
 const title = '<meta property="og:title" content="Ignore this">'
 for (const [name, html, options] of [
   [
