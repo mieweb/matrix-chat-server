@@ -25,7 +25,10 @@ export interface Peer {
   verifyOnly?: boolean
 }
 
-const unavailable = () => new MatrixError(502, 'M_UNKNOWN', 'Federation peer unavailable')
+// Preserve an explicit backfill denial internally without exposing peer errors.
+export class BackfillDenied extends MatrixError {}
+const unavailable = (ErrorType = MatrixError) =>
+  new ErrorType(502, 'M_UNKNOWN', 'Federation peer unavailable')
 export const serverKeyPath = '/_matrix/key/v2/server'
 
 /** Only configured endpoints can be contacted. No user-derived hosts or paths. */
@@ -110,6 +113,8 @@ export function connection(origin: string, signer: Signer, peer: Peer) {
       // A missing route is a definite refusal. An interrupted response or
       // server error can follow a committed write, so leave it pending.
       if (reason === 404) onDispatch?.(false)
+      if (reason === 403 && uri.startsWith('/_matrix/federation/v1/backfill/'))
+        throw unavailable(BackfillDenied)
       throw unavailable()
     })
     return result

@@ -62,13 +62,15 @@ Retry the same join. The joining server saved the signed reply before sending it
 
 The sender rechecks the destination’s membership before sending a queued room event. When its last account has left, the sender cancels undelivered content for that room and still sends the departure. A valid earlier transaction for another room must receive its acknowledgement before delivery advances. The [interrupted join tests](../test/membership-rejoin.test.mjs) and [queue tests](../test/removal-gap.test.mjs) cover lost responses, a blocked send and duplicate delivery after restart.
 
+When several accounts share a server, each withdrawal applies to one account. The receiver first tries to recover the missing history if another local member still appears joined. If the creator denies backfill because both accounts have been removed, the receiver can still cancel the exact signed, unanswered join and its invitation. A timeout leaves the delivery queued for retry. The [shared-server tests](../test/mixed-membership.test.mjs) cover both removal orders and independent join retries.
+
 ### When the removed server missed an event
 
 Alice hosts Design. Bob goes offline. Carol posts a message and Alice removes Bob before he receives it. Alice’s signed removal refers to Carol’s message. Bob’s server cannot fetch that message after losing access.
 
 1. The receiver verifies a single signed removal sent directly by the room creator’s server. It checks the local target, creator, room, power policy, authorization references, known depths and the exact signed join being withdrawn.
 2. The receiver stores the signed removal separately from the event graph, keyed by that join. It commits the receipt and sync position together. The evidence can only revoke access. It cannot supply a missing parent, establish a new graph head or authorize a later message.
-3. Bob’s client receives a leave through incremental `/sync`. Design disappears from `/joined_rooms`. Reads, writes and pending review notifications for Bob stop. Previously delivered data can remain on disk. Other accounts keep their own grants. Another local member who is still joined can repair the history normally.
+3. Bob’s client receives a leave through incremental `/sync`. Design disappears from `/joined_rooms`. Reads, writes and pending review notifications for Bob stop. Previously delivered data can remain on disk. A [local leave or kick](../test/local-departure.test.mjs) also retires pending reviews immediately, even if Bob rejoins before the push worker runs. Other accounts keep their own grants. Another local member who is still joined can repair the history normally.
 4. If Bob was the last local member, the host needs a fresh invitation and successful join before it can read shared history again. Normal backfill validates the signed graph, including the removal, before the new join takes effect. The new grant can include earlier messages under the shared-history policy. Replaying the old withdrawal cannot cancel it.
 
 ### Operator recovery

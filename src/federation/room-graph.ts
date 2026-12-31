@@ -9,7 +9,7 @@ import type { Signer } from './signing.js'
 
 export interface Graph {
   dynamic?: boolean
-  /** Deny access for the exact local join until an authorized backfill installs this kick. */
+  /** Deny access for the exact local invite or join until an authorized backfill installs this kick. */
   withdrawals?: Record<string, Pdu>
   softFailed?: Record<string, true>
   /** Exact signed events retained for authenticated history reads. Older stores have links only. */

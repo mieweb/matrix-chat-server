@@ -12,7 +12,7 @@ import type { Content, Room, RoomEvent } from '../model.js'
 import { MatrixError } from '../errors.js'
 import { checkMessage, membership } from '../rooms.js'
 import { RECONFIRM, validReconfirmation } from '../revisions.js'
-import { recordNotices, type PushHook } from '../notifications.js'
+import { recordNotices, retireNotices, type PushHook } from '../notifications.js'
 import { fetchHistory, historyResponse, requirePartner } from './history.js'
 import { roomStore, type State } from '../room-store.js'
 import type { Storage } from '../storage.js'
@@ -20,7 +20,7 @@ import { roomTransactionId, type outbox } from './outbox.js'
 import { publicKey, type Signer } from './signing.js'
 import { clientEvent, eventId, verifyPdu, type Pdu } from './pdu.js'
 import { causalHistory, link, requireRoom, roomSetup, signNext } from './room-graph.js'
-import type { connection } from './transport.js'
+import { BackfillDenied, type connection } from './transport.js'
 
 const invalid = () => new MatrixError(400, 'M_INVALID_PARAM', 'Unsupported room transaction')
 
@@ -105,15 +105,6 @@ function apply(room: Room, pdu: Pdu, event: RoomEvent, erasedBy?: Pdu) {
   if (!soft) room.events.push(event)
 }
 
-// Pending review notices belong to the account’s original grant. A later
-// invitation must not reactivate them, even if no worker ran while offline.
-function retireNotices(data: State, leave: Pdu) {
-  if (data.notices)
-    data.notices = data.notices.filter(
-      (notice) => notice.roomId !== leave.room_id || notice.recipient !== leave.state_key,
-    )
-}
-
 export function sharedRooms(
   server: string,
   storage: Storage,
@@ -178,6 +169,14 @@ export function sharedRooms(
       if (pdu.type === member) {
         requireRoom(dynamic)
         pin(userParts(pdu.state_key).server)
+        // When replay reaches a cancelled join, validate its original
+        // invitation normally. The join itself stays withdrawn until the kick.
+        const withdrawals = room.graph.withdrawals
+        const kick = withdrawals?.[event.event_id]
+        if (withdrawals && kick && pdu.content.membership === 'join')
+          for (const ref of pdu.auth_events)
+            if (withdrawals[ref] && eventId(withdrawals[ref]) === eventId(kick))
+              delete withdrawals[ref]
         applyMembership(room, pdu, server, true)
       } else {
         apply(room, pdu, event, erasedBy)
@@ -284,7 +283,8 @@ export function sharedRooms(
           for (const event of earlier) known.add(eventId(event))
           result.push(...(await fetchHistory(id, peer(origin), pin, known)))
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof BackfillDenied) return
         // Retain no partial changes or receipt. The original transaction can retry.
         requireRoom(false)
       }
@@ -424,15 +424,13 @@ export function sharedRooms(
     const fingerprint = digest(events.map(eventId))
     const { data: snapshot } = await store.read()
     const previous = snapshot.roomReceipts?.[receipt]
-    const withdrawal = dynamic && pendingWithdrawal(snapshot, origin, events)
-    const gap =
-      !previous && dynamic && !withdrawal && gapWithdrawal(snapshot, server, origin, events)
-    const batch =
-      previous || withdrawal || gap
-        ? []
-        : [...(await predecessors(snapshot, origin, events)), ...events].sort(
-            (a, b) => a.depth - b.depth,
-          )
+    const pending = dynamic && pendingWithdrawal(snapshot, origin, events)
+    const gap = !previous && dynamic && !pending && gapWithdrawal(snapshot, server, origin, events)
+    const earlier =
+      previous || gap || (pending && !pending.resident)
+        ? undefined
+        : await predecessors(snapshot, origin, events)
+    const batch = earlier && [...earlier, ...events].sort((a, b) => a.depth - b.depth)
     await store.update(async (data, position) => {
       const receipts = (data.roomReceipts ??= {})
       if (receipts[receipt]) {
@@ -451,11 +449,28 @@ export function sharedRooms(
         data.positions[eventId(events[0])] ??= position
         return true
       }
-      if (withdrawal) {
-        // A competing successful join or a new invitation must win the CAS.
-        const current = pendingWithdrawal(data, origin, events)
-        requireRoom(current)
-        data.invitations = data.invitations!.filter((entry) => entry !== current)
+      if (!batch) {
+        // Only the creator's exact, signed withdrawal can retire the pending
+        // join when backfill is denied. Recheck against a competing join.
+        const current = pending && pendingWithdrawal(data, origin, events)
+        requireRoom(current && (pending.resident || !current.resident))
+        data.invitations = data.invitations!.filter((entry) => entry !== current.pending)
+        const id = events[0].room_id
+        // Another account's interrupted join may still bootstrap the room
+        // from a history ending before this kick. Keep the denial across it.
+        let withdrawals
+        if (current.graph) withdrawals = current.graph.withdrawals ??= {}
+        else if (
+          data.invitations.some(
+            (i) => i.invite.room_id === id && i.reply?.content.membership === 'join',
+          )
+        )
+          withdrawals = (data.bootstrapWithdrawals ??= {})[id] ??= {}
+        else if (data.bootstrapWithdrawals) delete data.bootstrapWithdrawals[id]
+        if (withdrawals) {
+          withdrawals[eventId(current.pending.invite)] = withdrawals[current.join] = events[0]
+          data.positions[eventId(events[0])] ??= position
+        }
         return true
       }
       for (const pdu of events)
