@@ -141,7 +141,7 @@ export function urlPreviews(option: boolean | UrlPreviewResolver | undefined, se
           ? option(url, { userId, ts, signal, mode })
           : openGraph(url, signal, mode)
       const result = await card(await Promise.race([work, cancelled]), mode, signal)
-      return cache.grant(cache.store(result), userId)
+      return requestSignal.aborted ? {} : cache.grant(cache.store(result), userId)
     } catch {
       throw new MatrixError(502, 'M_UNKNOWN', 'Preview provider unavailable')
     } finally {
