@@ -231,11 +231,12 @@ export function Conversation({
   const editor = messages.find((m) => m.metadata.revisionId === editing)
   // The panel's built-in fallback compares timestamps. Let Matrix's explicit
   // event references control history and review through the footer extension.
-  const thread = messages.map(({ id, text, time, participantId }) => ({
+  const thread = messages.map(({ id, text, time, participantId, linkPreviewMode }) => ({
     id,
     text,
     time,
     participantId,
+    linkPreviewMode,
   }))
   function footer({ id }, { isSelf }) {
     const row = messages.find((m) => m.id === id)
@@ -349,11 +350,11 @@ export function Conversation({
                   sending.current = draft.current ?? draftContext(messages)
                 },
               }}
-              onMessageSent={async (text) => {
+              onMessageSent={async (text, { linkPreviewMode }) => {
                 const context = sending.current ?? draft.current ?? draftContext(messages)
                 onSendingChange?.(true)
                 try {
-                  if (!(await act(() => client.send(text, context)))) {
+                  if (!(await act(() => client.send(text, context, linkPreviewMode)))) {
                     draft.current ??= context
                     throw new Error('Message not sent')
                   }
@@ -379,7 +380,8 @@ export function Conversation({
             close={() => edit(null)}
             busy={busy || readOnly}
             save={async (text, context) => {
-              if (await act(() => client.edit(editor.id, text, context))) edit(null)
+              if (await act(() => client.edit(editor.id, text, context, editor.linkPreviewMode)))
+                edit(null)
             }}
           />
         )}

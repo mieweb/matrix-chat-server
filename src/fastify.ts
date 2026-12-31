@@ -14,7 +14,7 @@ interface RouteReply {
   }
   code(status: number): unknown
   header(name: string, value: string): unknown
-  send(body: string): unknown
+  send(body: string | Buffer): unknown
 }
 
 interface RouteHost {
@@ -69,7 +69,7 @@ export function plugin(
             const response = await handle(request)
             reply.code(response.status)
             response.headers.forEach((value, name) => reply.header(name, value))
-            return reply.send(await response.text())
+            return reply.send(Buffer.from(await response.arrayBuffer()))
           } finally {
             reply.raw.off('close', abort)
           }

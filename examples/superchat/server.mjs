@@ -35,7 +35,7 @@ export async function start({ port = Number(process.env.PORT ?? 4178), authorize
     reply.header('cache-control', 'no-store')
     reply.header(
       'content-security-policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'",
     )
   })
   await app.register(chat.fastify())

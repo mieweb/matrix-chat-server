@@ -159,7 +159,7 @@ Import the browser-safe helpers from `@mieweb/matrix-chat-server/revisions`. Cap
 
 ## Preview links in SuperChat
 
-Run `npm run chat -- --anon --link-previews` after building the launcher. Sharing a public HTTPS link can show its title, site and description beside the original destination. Previews are off by default because the server contacts the linked site. Embedded hosts can use their own metadata provider. See [setup and privacy controls](docs/link-previews.md).
+Run `npm run chat -- --anon --link-previews` after building the launcher. Paste `https://www.enterprisehealth.com` and choose **URL only**, **Text** or **Image**. The server can fetch and cache a thumbnail for the card. Previews are off by default because the server contacts the linked site. Embedded hosts can use their own metadata provider. See [setup and privacy controls](docs/link-previews.md).
 
 ## Check an independent Matrix client
 

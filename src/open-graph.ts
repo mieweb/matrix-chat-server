@@ -3,9 +3,11 @@ import https from 'node:https'
 import { MIMEType } from 'node:util'
 import type { DefaultTreeAdapterMap } from 'parse5'
 import { federationEndpoint } from './federation/network-policy.js'
+import { acceptedImageTypes, maxImageBytes } from './thumbnail.js'
+import { canPreviewLink } from './preview-link.js'
 import type { UrlPreview } from './url-preview.js'
 
-function metadata(head: DefaultTreeAdapterMap['element'] | null): UrlPreview | null {
+function metadata(head: DefaultTreeAdapterMap['element'] | null) {
   const fields = new Map<string, string>()
   let fallback = ''
   for (const node of head?.childNodes ?? []) {
@@ -22,18 +24,26 @@ function metadata(head: DefaultTreeAdapterMap['element'] | null): UrlPreview | n
   const title = fields.get('og:title') || fallback
   if (!title) return null
   return {
+    imageUrl:
+      fields.get('og:image:secure_url') || fields.get('og:image') || fields.get('og:image:url'),
+    imageAlt: fields.get('og:image:alt'),
     title,
     description: fields.get('og:description') || fields.get('description'),
     siteName: fields.get('og:site_name'),
   }
 }
 
-/** One credential-free HTTPS request. The socket's own lookup checks every DNS answer. */
-export async function openGraph(url: URL, signal: AbortSignal): Promise<UrlPreview | null> {
+// The connection uses the same public-only DNS policy for the page and its
+// image. Never forward request headers or credentials, even across origins.
+async function download<T>(
+  url: URL,
+  signal: AbortSignal,
+  accept: string,
+  read: (response: IncomingMessage, type: MIMEType) => Promise<T | null>,
+): Promise<T | null> {
   let response: IncomingMessage | undefined
   try {
     const { lookup } = federationEndpoint(url.origin)
-    const { Parser, defaultTreeAdapter } = await import('parse5')
     signal.throwIfAborted()
     response = await new Promise<IncomingMessage>((resolve, reject) => {
       https
@@ -43,7 +53,7 @@ export async function openGraph(url: URL, signal: AbortSignal): Promise<UrlPrevi
             lookup,
             agent: false,
             signal,
-            headers: { accept: 'text/html', 'accept-encoding': 'identity' },
+            headers: { accept, 'accept-encoding': 'identity' },
           },
           resolve,
         )
@@ -52,43 +62,77 @@ export async function openGraph(url: URL, signal: AbortSignal): Promise<UrlPrevi
     })
     if (response.statusCode !== 200) return null
     const encoding = response.headers['content-encoding'] ?? 'identity'
-    const type = new MIMEType(response.headers['content-type'] ?? '')
-    const charset = type.params.get('charset')?.toLowerCase() ?? 'utf-8'
-    if (
-      type.essence !== 'text/html' ||
-      encoding.toLowerCase() !== 'identity' ||
-      !['utf-8', 'utf8'].includes(charset)
-    )
-      return null
-
-    // Let the HTML parser identify the real end of the head, even if a script
-    // or comment contained a literal closing tag. Never request subresources.
-    let complete = false
-    const parser = new Parser<DefaultTreeAdapterMap>({
-      treeAdapter: {
-        ...defaultTreeAdapter,
-        onItemPop(node) {
-          if (node.tagName === 'head') {
-            complete = true
-            parser.tokenizer.pause()
-          }
-        },
-      },
-    })
-    const decoder = new TextDecoder('utf-8', { fatal: true })
-    let remaining = 128 * 1024
-    for await (const chunk of response) {
-      const bytes = chunk.subarray(0, remaining)
-      remaining -= bytes.length
-      parser.tokenizer.write(decoder.decode(bytes, { stream: true }), false)
-      if (complete || !remaining) break
-    }
-    if (!complete) parser.tokenizer.write(decoder.decode(), true)
-    return metadata(parser.headElement)
+    if (encoding.toLowerCase() !== 'identity') return null
+    return await read(response, new MIMEType(response.headers['content-type'] ?? ''))
   } catch {
-    // Network failures, timeouts and invalid pages leave the original link usable.
     return null
   } finally {
     response?.destroy()
   }
+}
+
+async function page(response: IncomingMessage, type: MIMEType) {
+  const { Parser, defaultTreeAdapter } = await import('parse5')
+  const charset = type.params.get('charset')?.toLowerCase() ?? 'utf-8'
+  if (type.essence !== 'text/html' || !['utf-8', 'utf8'].includes(charset)) return null
+
+  // Let the HTML parser identify the real end of the head, even if a script
+  // or comment contained a literal closing tag. Never request subresources.
+  let complete = false
+  const parser = new Parser<DefaultTreeAdapterMap>({
+    treeAdapter: {
+      ...defaultTreeAdapter,
+      onItemPop(node) {
+        if (node.tagName === 'head') {
+          complete = true
+          parser.tokenizer.pause()
+        }
+      },
+    },
+  })
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let remaining = 128 * 1024
+  for await (const chunk of response) {
+    const bytes = chunk.subarray(0, remaining)
+    remaining -= bytes.length
+    parser.tokenizer.write(decoder.decode(bytes, { stream: true }), false)
+    if (complete || !remaining) break
+  }
+  if (!complete) parser.tokenizer.write(decoder.decode(), true)
+  return metadata(parser.headElement)
+}
+
+const acceptImages = acceptedImageTypes.join(', ')
+
+async function raster(response: IncomingMessage, type: MIMEType) {
+  if (
+    !acceptedImageTypes.includes(type.essence) ||
+    Number(response.headers['content-length']) > maxImageBytes
+  )
+    return null
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of response) {
+    size += chunk.length
+    if (size > maxImageBytes) return null
+    chunks.push(chunk)
+  }
+  return { type: type.essence, bytes: Buffer.concat(chunks, size) }
+}
+
+export async function openGraph(
+  url: URL,
+  signal: AbortSignal,
+  mode: 'text' | 'image',
+): Promise<UrlPreview | null> {
+  const result = await download(url, signal, 'text/html', page)
+  if (!result) return null
+  const { imageUrl, imageAlt, ...text } = result
+  if (mode !== 'image' || !imageUrl || imageUrl.length > 2048) return text
+  const target = URL.parse(imageUrl, url)
+  if (!target || !canPreviewLink(target.href)) return text
+  // A slow image should not hold a useful text preview until the overall deadline.
+  const imageSignal = AbortSignal.any([signal, AbortSignal.timeout(3000)])
+  const image = await download(target, imageSignal, acceptImages, raster)
+  return image ? { ...text, image: { ...image, alt: imageAlt } } : text
 }

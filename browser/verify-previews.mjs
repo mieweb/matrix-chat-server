@@ -27,6 +27,7 @@ test('installed SuperChat resolves public pages through its own Matrix server an
   })
   const external = []
   const lookups = []
+  const thumbnails = []
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url())
     if (url.origin !== server.origin) {
@@ -35,6 +36,8 @@ test('installed SuperChat resolves public pages through its own Matrix server an
     }
     if (url.pathname === '/_matrix/client/v1/media/preview_url')
       lookups.push(url.searchParams.get('url'))
+    if (url.pathname.startsWith('/_matrix/client/v1/media/thumbnail/'))
+      thumbnails.push(url.pathname)
     return route.continue()
   })
   await page.goto(server.origin)
@@ -72,6 +75,37 @@ test('installed SuperChat resolves public pages through its own Matrix server an
   await send('https://docs.example.org/arrival?ticket=example')
   await send('https://127.0.0.1/private')
   await expect(page.getByRole('article')).toHaveCount(3)
-  assert.deepEqual(external, [])
   assert.deepEqual(lookups, [url])
+  assert.deepEqual(thumbnails, [])
+
+  const mode = page.getByRole('combobox', { name: 'Link preview' })
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
+  for (const choice of ['url', 'image', 'image']) {
+    await input.fill(url)
+    await expect(mode).toHaveValue('text')
+    await mode.selectOption(choice)
+    await button('Send message').click()
+    const row = page.getByRole('article').last()
+    await expect(row).toContainText(url)
+    if (choice === 'url') {
+      await expect(row.getByRole('link')).toHaveCount(1)
+      assert.deepEqual(lookups, [url])
+      continue
+    }
+    const image = row.getByRole('img', { name: 'Volunteer badge' })
+    await expect(image).toBeVisible()
+    await expect(image).toHaveAttribute('src', /^blob:/)
+    assert.equal(
+      await image.evaluate(async (img) => {
+        await img.decode()
+        return img.naturalWidth
+      }),
+      640,
+    )
+  }
+  await expect(page.getByRole('img', { name: 'Volunteer badge' })).toHaveCount(2)
+  assert.deepEqual(lookups, [url, url, url])
+  assert.equal(thumbnails.length, 2)
+  assert.equal(new Set(thumbnails).size, 1)
+  assert.deepEqual(external, [])
 })

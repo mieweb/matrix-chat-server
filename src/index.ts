@@ -8,7 +8,7 @@ import type { PushHook } from './notifications.js'
 export type { PushHook, ReviewNotice } from './notifications.js'
 export type { RoomEvent, Content } from './model.js'
 import { MatrixError } from './errors.js'
-import { previewPath, type UrlPreviewResolver } from './url-preview.js'
+import { previewRoute, type UrlPreviewResolver } from './url-preview.js'
 export type { UrlPreview, UrlPreviewResolver } from './url-preview.js'
 import { timeline } from './timeline.js'
 import { payload } from './request.js'
@@ -58,11 +58,11 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       }
       if (request.method === 'GET' && pathname === '/_matrix/client/v3/account/whoami')
         return json(await auth.resolve(request.headers))
-      if (
-        pathname.startsWith('/_matrix/client/v3/') ||
-        (request.method === 'GET' && pathname === previewPath)
-      )
-        return json(await rooms.route(request, url))
+      const media = request.method === 'GET' ? previewRoute(pathname) : undefined
+      if (media || pathname.startsWith('/_matrix/client/v3/')) {
+        const result = await rooms.route(request, url, media)
+        return result instanceof Response ? result : json(result)
+      }
       if (
         federation &&
         (pathname.startsWith('/_matrix/key/') || pathname.startsWith('/_matrix/federation/'))

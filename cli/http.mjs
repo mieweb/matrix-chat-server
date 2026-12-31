@@ -14,7 +14,7 @@ const assets = new Map([
   ['/panel.css', ['panel.css', 'text/css']],
 ])
 const policy =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 export function routes(profile, host, options, guest = false) {
   return async (request, url, headers = new Headers()) => {

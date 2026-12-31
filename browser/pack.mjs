@@ -43,9 +43,15 @@ try {
     writeFileSync(join(stage, path), markdown)
   }
   writeFileSync(join(stage, 'package.json'), JSON.stringify(manifest, null, 2))
-  // The CLI must install without registry access. Stage the locked OIDC and
-  // HTML parser packages and their dependencies, including license files.
-  for (const name of [...manifest.bundledDependencies, 'jose', 'oauth4webapi', 'entities']) {
+  // The CLI must install without registry access. Stage the locked OIDC,
+  // image processing and HTML parser packages and their dependencies, including license files.
+  for (const name of [
+    ...manifest.bundledDependencies,
+    'jose',
+    'oauth4webapi',
+    'entities',
+    '@cf-wasm/internals',
+  ]) {
     const path = join('node_modules', name)
     cpSync(path, join(stage, path), { recursive: true })
   }
