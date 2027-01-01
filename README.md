@@ -93,7 +93,7 @@ When Sam starts a reply in the sandbox, the app records which version of the que
 | [Matrix Chat Server](docs/compatibility.md)                                                                                   | Checks room membership, stores events and synchronizes room history across servers.                       |
 | [Pulse Camera](https://github.com/mieweb/pulse)                                                                               | Records and edits video. A viewer can start a video reply from a paused frame.                            |
 | [Pulse Desktop](https://github.com/mieweb/pulse-desktop)                                                                      | Captures a screen or a selected region for a Pulse.                                                       |
-| [MX Vault](https://github.com/mieweb/pulsevault)                                                                              | Stores private Matrix media and supports resumable Pulse uploads under the PulseVault alias.              |
+| [MX Vault](https://github.com/mieweb/mxvault)                                                                                 | Stores private Matrix media and supports resumable Pulse uploads under the PulseVault alias.              |
 
 ### Where Pulse Chat fits
 
@@ -164,6 +164,10 @@ The [event storage adapter](docs/storage.md#per-event-storage) stores events sep
 ## Preserve reply context
 
 Import the browser-safe helpers from `@mieweb/matrix-chat-server/revisions`. Capture the event IDs visible at the start of composition. Use the exact reviewed versions on confirmation, including bulk actions. See [SuperChat event semantics](docs/superchat-events.md) and the [synthetic import and export example](examples/replay/README.md).
+
+## Preview links in SuperChat
+
+Run `npm run chat -- --anon --link-previews` after building the launcher. Paste `https://www.enterprisehealth.com` and choose **URL only**, **Text** or **Image**. The server can fetch and cache a thumbnail for the card. Previews are off by default because the server contacts the linked site. Embedded hosts can use their own metadata provider. See [setup and privacy controls](docs/link-previews.md).
 
 ## Check an independent Matrix client
 

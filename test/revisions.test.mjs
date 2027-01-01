@@ -299,3 +299,24 @@ test('editing a reply invalidates its own review only, even if the old batch is 
   assert.deepEqual(reviews(events), ['current', 'context_unknown', 'reconfirmed'])
   assert.equal(validReconfirmation(room, events, sam, content), false)
 })
+
+test('link display survives replay, replacement by a legacy editor and redaction', () => {
+  const key = 'org.mieweb.superchat.link_preview'
+  const original = event('link', alex, 0, {
+    ...text('https://www.enterprisehealth.com'),
+    [key]: 'url',
+  })
+  const remove = edit(original, 'remove', 1, 'No link here')
+  const replace = edit(original, 'replace', 2, 'https://docs.example.org')
+  const events = [original, remove, replace]
+  const mode = (changes) => rows([...changes].reverse())[0].linkPreviewMode
+  assert.equal(mode([root]), undefined)
+  assert.equal(mode(events), 'url')
+  const update = edit(original, 'update', 3, 'See https://docs.example.org')
+  update.content['m.new_content'][key] = 'image'
+  assert.equal(mode([...events, { ...update, sender: sam }]), 'url')
+  assert.equal(mode([...events, update]), 'image')
+  assert.equal(mode([...events, update, redact('redact', update)]), 'url')
+  update.content['m.new_content'][key] = { image: 'https://wrong.example.org' }
+  assert.equal(mode([...events, update]), 'url')
+})

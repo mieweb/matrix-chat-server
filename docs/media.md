@@ -41,7 +41,9 @@ A Matrix-only installation does not need the Pulse TUS routes.
 - **Meteor** can pass `media` in the same options object to the server and
   [Connect bridge](../examples/meteor/server/mount.mjs). Mount it before body parsers.
 
-Omitting `media` leaves the endpoints and media message types disabled.
+Omitting `media` leaves attachment endpoints and media message types disabled.
+[Link previews](link-previews.md) have an independent `urlPreview` option and
+a separate, short-lived thumbnail cache.
 The launcher does not automatically configure a store.
 
 ## Upload and share
@@ -101,7 +103,7 @@ Matrix uses full-body HTTP uploads and whole-object downloads here. For
 resumable Pulse uploads, mount the separate MX Vault TUS adapter on
 `/mxvault` and `/pulsevault`. The Matrix store uses private object keys
 outside the Pulse artifact index. TUS upload URLs and signed view links
-are distinct from MXC references. Remote media, thumbnails, range responses,
+are distinct from MXC references. Remote media, attachment thumbnails, range responses,
 encrypted attachments and media edits are outside this local pilot.
 
 Enforce account quotas and rate limits at the host. The media limit is checked

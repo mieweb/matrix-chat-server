@@ -3,12 +3,21 @@ import type { Content, RoomEvent } from './model.js'
 
 export const CONTEXT = 'org.mieweb.superchat.context'
 export const RECONFIRM = 'org.mieweb.superchat.reconfirm'
+export const LINK_PREVIEW = 'org.mieweb.superchat.link_preview'
+
+// A missing preference uses the reader's legacy text behavior. An unknown
+// preference must never opt its author into a network request.
+export function linkPreviewMode(value: unknown) {
+  if (value === undefined || value === 'image' || value === 'text') return value
+  return 'url'
+}
 
 export type RevisionRef = { event_id: string; revision_id: string }
 export type PanelMessage = {
   id: string
   participantId: string
   text: string
+  linkPreviewMode?: ReturnType<typeof linkPreviewMode>
   time: string
   editedAt?: string
   revisions: { revisionId: string; time: string; text: string }[]
@@ -178,6 +187,9 @@ export function projectTimeline(roomId: string, events: readonly RoomEvent[]): P
     ]
     const latest = versions.at(-1)!
     const { msgtype, url, info } = latest.content
+    // An editor that doesn't know this extension may omit it from m.new_content.
+    const preference = versions.findLast((v) => LINK_PREVIEW in v.content)
+
     const rel = relation(original)
     const rich = rel['m.in_reply_to']
     const thread = rel.rel_type === 'm.thread' && id(rel.event_id) ? rel.event_id : undefined
@@ -195,6 +207,7 @@ export function projectTimeline(roomId: string, events: readonly RoomEvent[]): P
       participantId: original.sender,
       time: time(original),
       text: latest.content.body as string,
+      ...(preference && { linkPreviewMode: linkPreviewMode(preference.content[LINK_PREVIEW]) }),
       ...(latest !== original && { editedAt: time(latest) }),
       revisions: versions.slice(0, -1).map((version) => ({
         revisionId: version.event_id,

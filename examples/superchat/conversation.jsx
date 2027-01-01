@@ -1,7 +1,32 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, History, Pencil, Trash2, X } from 'lucide-react'
 import { SuperChat } from '@panel'
+import { canPreviewLink } from '@mieweb/matrix-chat-server/preview-link'
 import { draftContext } from './client.mjs'
+
+function plainText(text) {
+  return text
+}
+
+function linkedText(text) {
+  // Split on whitespace, never on a query, fragment, or length boundary.
+  return text.split(/(\s+)/).map((token, index) =>
+    canPreviewLink(token) ? (
+      <a
+        key={index}
+        href={token}
+        data-superchat-link=""
+        target="_blank"
+        rel="noopener noreferrer"
+        className="underline"
+      >
+        {token}
+      </a>
+    ) : (
+      token
+    ),
+  )
+}
 
 const label = {
   needs_review: 'Needs review',
@@ -206,11 +231,12 @@ export function Conversation({
   const editor = messages.find((m) => m.metadata.revisionId === editing)
   // The panel's built-in fallback compares timestamps. Let Matrix's explicit
   // event references control history and review through the footer extension.
-  const thread = messages.map(({ id, text, time, participantId }) => ({
+  const thread = messages.map(({ id, text, time, participantId, linkPreviewMode }) => ({
     id,
     text,
     time,
     participantId,
+    linkPreviewMode,
   }))
   function footer({ id }, { isSelf }) {
     const row = messages.find((m) => m.id === id)
@@ -308,7 +334,8 @@ export function Conversation({
               readOnly={readOnly}
               showHeader={false}
               allowAttachments={false}
-              renderTextContent={(text) => text}
+              renderTextContent={client.resolveLinkPreview ? linkedText : plainText}
+              resolveLinkPreview={client.resolveLinkPreview}
               renderMessageFooter={footer}
               placeholder={placeholder}
               onDraftChange={(text) => {
@@ -323,11 +350,11 @@ export function Conversation({
                   sending.current = draft.current ?? draftContext(messages)
                 },
               }}
-              onMessageSent={async (text) => {
+              onMessageSent={async (text, { linkPreviewMode }) => {
                 const context = sending.current ?? draft.current ?? draftContext(messages)
                 onSendingChange?.(true)
                 try {
-                  if (!(await act(() => client.send(text, context)))) {
+                  if (!(await act(() => client.send(text, context, linkPreviewMode)))) {
                     draft.current ??= context
                     throw new Error('Message not sent')
                   }
@@ -353,7 +380,8 @@ export function Conversation({
             close={() => edit(null)}
             busy={busy || readOnly}
             save={async (text, context) => {
-              if (await act(() => client.edit(editor.id, text, context))) edit(null)
+              if (await act(() => client.edit(editor.id, text, context, editor.linkPreviewMode)))
+                edit(null)
             }}
           />
         )}

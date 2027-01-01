@@ -21,7 +21,13 @@ export async function openRoom(profile, options) {
   }
   const writer = new AsyncLocalStorage()
   function makeServer(federation, policy = identity) {
-    const server = createMatrixServer({ serverName, storage, identity: policy, federation })
+    const server = createMatrixServer({
+      serverName,
+      storage,
+      identity: policy,
+      federation,
+      urlPreview: !!options.linkPreviews && policy === identity,
+    })
     const { handle } = server
     server.handle = (request) => {
       const write =

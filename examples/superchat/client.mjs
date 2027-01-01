@@ -1,7 +1,10 @@
+import { canPreviewLink } from '@mieweb/matrix-chat-server/preview-link'
 import {
   CONTEXT,
+  LINK_PREVIEW,
   RECONFIRM,
   contextFor,
+  linkPreviewMode,
   projectTimeline,
   reconfirmationFor,
 } from '@mieweb/matrix-chat-server/revisions'
@@ -110,17 +113,56 @@ export async function connect(roomId, actor, signal, space) {
   return createClient(roomId, await login.json(), signal, { space })
 }
 
+function messageContent(body, context, mode) {
+  return { msgtype: 'm.text', body, [CONTEXT]: context, [LINK_PREVIEW]: linkPreviewMode(mode) }
+}
+
+// Only the local authenticated thumbnail endpoint may supply bytes to SuperChat.
+// Check the stream as well as its headers so chunked responses have the same cap.
+async function readThumbnail(response) {
+  const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+  const limit = 256 * 1024
+  if (
+    !['image/jpeg', 'image/png', 'image/webp'].includes(type) ||
+    Number(response.headers.get('content-length')) > limit
+  ) {
+    await response.body?.cancel()
+    return
+  }
+  if (!response.body) return
+  const reader = response.body.getReader()
+  const bytes = new Uint8Array(limit)
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (size + value.byteLength > limit) {
+      await reader.cancel()
+      return
+    }
+    bytes.set(value, size)
+    size += value.byteLength
+  }
+  if (size) return new Blob([bytes.subarray(0, size)], { type })
+}
+
 // The caller authenticates the participant. Only send the Matrix device token to Matrix.
-export function createClient(roomId, session, signal, { space, refreshMembers } = {}) {
+export function createClient(
+  roomId,
+  session,
+  signal,
+  { space, refreshMembers, linkPreviews } = {},
+) {
   const room = 'rooms/' + encodeURIComponent(roomId)
-  async function api(method, path, content) {
+  async function request(method, path, content, requestSignal = signal) {
     const body = JSON.stringify(content)
     if (body && new TextEncoder().encode(body).length > 65536)
       throw Object.assign(new Error('Message exceeds 64 KiB'), { status: 413 })
     async function perform(token) {
-      const response = await fetch('/_matrix/client/v3/' + path, {
+      const response = await fetch('/_matrix/client/' + path, {
         method,
-        signal,
+        signal: requestSignal,
+        redirect: 'error',
         credentials: 'omit',
         headers: {
           authorization: 'Bearer ' + token,
@@ -131,11 +173,47 @@ export function createClient(roomId, session, signal, { space, refreshMembers } 
       })
       if (!response.ok)
         throw Object.assign(new Error('Matrix request failed'), { status: response.status })
-      return response.json()
+      return response
     }
     if (session.authorized) return session.authorized(perform)
     return perform(session.getToken ? await session.getToken() : session.access_token)
   }
+  const api = async (method, path, content) => (await request(method, 'v3/' + path, content)).json()
+  async function resolveLinkPreview(url, { signal: messageSignal, mode = 'text' }) {
+    if (linkPreviewMode(mode) === 'url' || !canPreviewLink(url)) return null
+    const query = new URLSearchParams({ url })
+    if (mode === 'image') query.set('org.mieweb.superchat.mode', mode)
+    const pending = AbortSignal.any([signal, messageSignal])
+    pending.throwIfAborted()
+    const response = await request('GET', 'v1/media/preview_url?' + query, undefined, pending)
+    const data = await response.json()
+    const text = (key) =>
+      typeof data?.[key] === 'string' ? data[key].trim() || undefined : undefined
+    const title = text('og:title')
+    if (!title) return null
+    const preview = { title, description: text('og:description'), siteName: text('og:site_name') }
+    if (mode !== 'image') return preview
+
+    const media = /^mxc:\/\/([^/]+)\/([A-Za-z0-9_-]{32})$/.exec(text('og:image') ?? '')
+    if (!media || media[1] !== session.user_id.slice(session.user_id.indexOf(':') + 1))
+      return preview
+    const path =
+      'v1/media/thumbnail/' +
+      encodeURIComponent(media[1]) +
+      '/' +
+      media[2] +
+      '?width=640&height=360&method=scale'
+    pending.throwIfAborted()
+    try {
+      const image = await readThumbnail(await request('GET', path, undefined, pending))
+      if (image) return { ...preview, image, imageAlt: text('og:image:alt') }
+    } catch {
+      // A missing or expired thumbnail leaves the text card usable.
+      pending.throwIfAborted()
+    }
+    return preview
+  }
+
   const send = (type, content) =>
     api('PUT', room + '/send/' + type + '/' + crypto.randomUUID(), content)
 
@@ -158,6 +236,7 @@ export function createClient(roomId, session, signal, { space, refreshMembers } 
 
   return {
     userId: session.user_id,
+    resolveLinkPreview: linkPreviews ? resolveLinkPreview : undefined,
     async watch(update, status) {
       let cursor
       while (!signal.aborted) {
@@ -201,21 +280,19 @@ export function createClient(roomId, session, signal, { space, refreshMembers } 
         }
       }
     },
-    send(text, context) {
+    send(text, context, mode) {
       const parent = context.at(-1)
       return send('m.room.message', {
-        msgtype: 'm.text',
-        body: text,
-        [CONTEXT]: context,
+        ...messageContent(text, context, mode),
         ...(parent && { 'm.relates_to': { 'm.in_reply_to': { event_id: parent.event_id } } }),
       })
     },
-    edit(id, text, context) {
+    edit(id, text, context, mode) {
       return send('m.room.message', {
         msgtype: 'm.text',
         body: '* ' + text,
         'm.relates_to': { rel_type: 'm.replace', event_id: id },
-        'm.new_content': { msgtype: 'm.text', body: text, [CONTEXT]: context },
+        'm.new_content': messageContent(text, context, mode),
       })
     },
     reconfirm(messages, ids) {

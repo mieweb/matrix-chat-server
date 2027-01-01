@@ -11,6 +11,8 @@ import { MatrixError } from './errors.js'
 import { mediaRoutes, type MediaOptions } from './media.js'
 export type { MediaOptions, MediaStore } from './media.js'
 export { parseMxc, mxcDownloadPath } from './mxc.js'
+import { previewRoute, type UrlPreviewResolver } from './url-preview.js'
+export type { UrlPreview, UrlPreviewResolver } from './url-preview.js'
 import { timeline } from './timeline.js'
 import { payload } from './request.js'
 import { plugin } from './fastify.js'
@@ -28,6 +30,8 @@ export interface Options<Session> {
   push?: PushHook
   /** Enable the local authenticated Matrix media repository. */
   media?: MediaOptions
+  /** Off by default. Opt into public HTTPS previews or provide a trusted resolver. */
+  urlPreview?: boolean | UrlPreviewResolver
 }
 
 const json = (data: unknown, status = 200) =>
@@ -60,12 +64,16 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       }
       if (request.method === 'GET' && pathname === '/_matrix/client/v3/account/whoami')
         return json(await auth.resolve(request.headers))
+      const preview = request.method === 'GET' ? previewRoute(pathname) : undefined
+      if (preview || pathname.startsWith('/_matrix/client/v3/')) {
+        const result = await rooms.route(request, url, preview)
+        return result instanceof Response ? result : json(result)
+      }
       if (
         media &&
         (pathname.startsWith('/_matrix/media/') || pathname.startsWith('/_matrix/client/v1/media/'))
       )
         return await media(request, url)
-      if (pathname.startsWith('/_matrix/client/v3/')) return json(await rooms.route(request, url))
       if (
         federation &&
         (pathname.startsWith('/_matrix/key/') || pathname.startsWith('/_matrix/federation/'))

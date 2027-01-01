@@ -32,6 +32,7 @@ function parse(argv, flow) {
         'data-dir': string,
         temporary: bool,
         'no-open': bool,
+        'link-previews': bool,
         port: string,
         help: { type: 'boolean', short: 'h' },
       },
@@ -79,6 +80,7 @@ function parse(argv, flow) {
     dataDir: args['data-dir'],
     temporary: !!args.temporary,
     open: !args['no-open'],
+    linkPreviews: !!args['link-previews'],
   }
 }
 
@@ -125,6 +127,7 @@ async function main() {
         }
         peerUrl = await ownerCommand(running, 'peer-setup', {
           network: options.networkArgs,
+          linkPreviews: options.linkPreviews,
           auth: options.reuse ? undefined : { mode, issuer, clientId },
         })
       } catch (error) {
@@ -231,6 +234,7 @@ async function main() {
         host.room.name +
         (options.guestOrigin ? ' (invited guests)' : ' (this device only)'),
     )
+    if (options.linkPreviews) console.log('Link previews contact websites from this server.')
     console.log('Data      ' + profile.path)
     if (options.temporary)
       console.log('Temporary room. Messages, accounts and keys are erased on exit.')
