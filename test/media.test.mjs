@@ -152,6 +152,16 @@ test('an attachment shares bytes only through a current, visible message from it
   await send('bob', content)
   assert.equal((await get('bob')).status, 404)
   const { event_id } = await send('alice', content)
+  await send(
+    'alice',
+    {
+      msgtype: 'm.text',
+      body: '* Replacement',
+      'm.new_content': { msgtype: 'm.text', body: 'Replacement' },
+      'm.relates_to': { rel_type: 'm.replace', event_id },
+    },
+    400,
+  )
   restart()
   const event = await json('bob', 'GET', room + '/event/' + event_id)
   assert.deepEqual(event.content, content)

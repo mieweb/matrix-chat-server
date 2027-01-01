@@ -232,7 +232,9 @@ export function checkMessage(room: Room, sender: string, content: Content, media
   permit(original.sender === sender)
   check(
     original.type === MESSAGE &&
-      original.content.msgtype === 'm.text' &&
+      // A concurrent federated redaction can already have erased the original
+      // text and its msgtype. Only a known attachment is ineligible here.
+      !isMediaMessageType(original.content.msgtype) &&
       !original.unsigned?.redacted_because &&
       !('m.new_content' in original.content),
     'Invalid edit target',
