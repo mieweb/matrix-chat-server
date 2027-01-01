@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import https from 'node:https'
 import { Readable, Writable } from 'node:stream'
+import { buffer } from 'node:stream/consumers'
 import test from 'node:test'
 import { PhotonImage } from '@cf-wasm/photon/node'
 import Fastify from 'fastify'
 import { imageSize } from 'image-size'
-import { createMatrixServer, createMemoryStorage } from '../dist/index.js'
+import { createMatrixServer, createMemoryStorage, mxcDownloadPath } from '../dist/index.js'
 
 const page = 'https://www.enterprisehealth.com/'
 const image = 'https://images.example.org/logo.png'
@@ -19,12 +20,13 @@ function png() {
   return source.get_bytes()
 }
 
-function server({ urlPreview = true, authorize } = {}) {
+function server({ urlPreview = true, authorize, media } = {}) {
   return createMatrixServer({
     serverName,
     storage: createMemoryStorage(),
     identity: { authenticate: (id) => ({ id }), isActive: () => true, authorize },
     urlPreview,
+    media,
   })
 }
 
@@ -83,6 +85,54 @@ function thumbnail(card) {
     '?width=640&height=360&method=scale'
   )
 }
+
+test('Fastify keeps preview thumbnails and private attachments separate when both are enabled', async (t) => {
+  const source = png()
+  const objects = new Map()
+  const chat = server({
+    urlPreview: async () => ({ title, image: { type: 'image/png', bytes: source } }),
+    media: {
+      maxUploadSize: 1024 * 1024,
+      store: {
+        async put(bytes) {
+          const id = String(objects.size)
+          objects.set(id, await buffer(bytes))
+          return id
+        },
+        async get(id) {
+          return objects.has(id) ? Readable.from([objects.get(id)]) : null
+        },
+        async remove(id) {
+          objects.delete(id)
+        },
+      },
+    },
+  })
+  const app = Fastify()
+  t.after(() => app.close())
+  await app.register(chat.fastify())
+  const { access_token } = await chat.exchange('sam')
+  const headers = { authorization: 'Bearer ' + access_token }
+  const get = (url) => app.inject({ method: 'GET', url, headers })
+  const card = (await get(lookup)).json()
+  const preview = await get(thumbnail(card))
+  assert.equal(preview.statusCode, 200)
+  assert.equal(imageSize(preview.rawPayload).type, 'jpg')
+  assert.equal((await get(mxcDownloadPath(card['og:image']))).statusCode, 404)
+  assert.equal(objects.size, 0)
+
+  const uploaded = await app.inject({
+    method: 'POST',
+    url: '/_matrix/media/v3/upload',
+    headers: { ...headers, 'content-type': 'image/png' },
+    payload: Buffer.from(source),
+  })
+  assert.equal(uploaded.statusCode, 200)
+  const file = await get(mxcDownloadPath(uploaded.json().content_uri))
+  assert.equal(file.statusCode, 200)
+  assert.deepEqual(file.rawPayload, Buffer.from(source))
+  assert.equal(objects.size, 1)
+})
 
 test('Fastify serves a private JPEG after a shared public lookup and expires the grant', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })

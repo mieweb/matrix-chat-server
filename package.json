@@ -17,6 +17,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./mxc": {
+      "types": "./dist/mxc.d.ts",
+      "import": "./dist/mxc.js"
+    },
     "./preview-link": {
       "types": "./dist/preview-link.d.ts",
       "import": "./dist/preview-link.js"
@@ -44,7 +48,8 @@
     "check": "npm run typecheck && npm test",
     "build:chat": "npm run build && node browser/build.mjs",
     "pack:chat": "npm run build:chat && node browser/pack.mjs",
-    "chat": "node cli/mxchat.mjs"
+    "chat": "node cli/mxchat.mjs",
+    "test:mxvault": "npm run build && node test/interop/mxvault.mjs"
   },
   "peerDependencies": {
     "fastify": "^5.12.10"

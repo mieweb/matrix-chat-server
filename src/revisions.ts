@@ -1,3 +1,4 @@
+import { isMediaMessageType, parseMxc, type MediaMessageType } from './mxc.js'
 import type { Content, RoomEvent } from './model.js'
 
 export const CONTEXT = 'org.mieweb.superchat.context'
@@ -27,6 +28,7 @@ export type PanelMessage = {
   }
   metadata: {
     revisionId: string
+    media?: { msgtype: MediaMessageType; url: string; info?: Content }
     threadId: string
     replyTo?: string
     review: 'current' | 'context_unknown' | 'needs_review' | 'reconfirmed'
@@ -184,6 +186,7 @@ export function projectTimeline(roomId: string, events: readonly RoomEvent[]): P
       ...(edits.get(eventId) ?? []).filter((edit) => edit.sender === original.sender),
     ]
     const latest = versions.at(-1)!
+    const { msgtype, url, info } = latest.content
     // An editor that doesn't know this extension may omit it from m.new_content.
     const preference = versions.findLast((v) => LINK_PREVIEW in v.content)
 
@@ -213,6 +216,11 @@ export function projectTimeline(roomId: string, events: readonly RoomEvent[]): P
       })),
       metadata: {
         revisionId: latest.event_id,
+        ...(isMediaMessageType(msgtype) &&
+          typeof url === 'string' &&
+          parseMxc(url) && {
+            media: { msgtype, url, ...(record(info) && { info }) },
+          }),
         threadId: thread ?? replyTo ?? eventId,
         ...(replyTo && { replyTo }),
         context: references(latest.content[CONTEXT]) ?? [],

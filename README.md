@@ -93,13 +93,13 @@ When Sam starts a reply in the sandbox, the app records which version of the que
 | [Matrix Chat Server](docs/compatibility.md)                                                                                   | Checks room membership, stores events and synchronizes room history across servers.                       |
 | [Pulse Camera](https://github.com/mieweb/pulse)                                                                               | Records and edits video. A viewer can start a video reply from a paused frame.                            |
 | [Pulse Desktop](https://github.com/mieweb/pulse-desktop)                                                                      | Captures a screen or a selected region for a Pulse.                                                       |
-| [PulseVault](https://github.com/mieweb/pulsevault)                                                                            | Lets an organization store and serve the video files on its own infrastructure.                           |
+| [MX Vault](https://github.com/mieweb/mxvault)                                                                                 | Stores private Matrix media and supports resumable Pulse uploads under the PulseVault alias.              |
 
 ### Where Pulse Chat fits
 
 Imagine watching a screen recording from Pulse Desktop in a video feed. At 0:12, you pause, circle a detail and record a spoken reply in Pulse Camera. In the [proposed Pulse Chat experience](https://github.com/mieweb/pulse/blob/79bf983d3f05b68203240e9a85874e3bface90f9/docs/pulse-chat.md), the next viewer could hear your comment while the picture holds, then watch the demo resume from that frame.
 
-SuperChat would show the thread. Matrix would carry the reply and a reference to that exact publication and frame. Pulse would fetch the video from PulseVault under the Vault’s access rules.
+SuperChat would show the thread. Matrix would carry the reply and a reference to that exact publication and frame. Pulse would fetch the video from MX Vault under the Vault’s access rules.
 
 Forwarding a clip to another room would start a new conversation without sharing the original thread or editable project. [Pulse #473](https://github.com/mieweb/pulse/issues/473) tracks the player and editor work, which can run independently of Matrix.
 
@@ -112,6 +112,14 @@ The three sandbox hosts use [native TypeScript federation](docs/native-federatio
 After `npm ci`, run `sh test/with-document-dbs.sh --native` to [share a room between two Fastify applications](docs/native-federation.md#share-a-room-between-two-applications) using MIE ChimeraDB. The test covers signing keys, public profiles, per-device delivery and [missing history recovery](docs/native-federation.md#recover-missing-history).
 
 Before upgrading, [pin the address of each private peer](docs/network-policy.md) and review [federation request limits, signing keys and offline restore](docs/federation-security.md).
+
+## Store attachments with MX Vault
+
+[Enable the optional media store](docs/media.md) to upload images, audio,
+video and files to local disk or S3. Local room messages carry a short
+`mxc://` reference, keeping binary data outside the 64 KiB JSON limit.
+Fastify, Hono and Meteor hosts can use the same adapter. Existing Pulse
+clients keep their `/pulsevault` TUS URLs.
 
 ## Run the Fastify example
 

@@ -8,6 +8,9 @@ import type { PushHook } from './notifications.js'
 export type { PushHook, ReviewNotice } from './notifications.js'
 export type { RoomEvent, Content } from './model.js'
 import { MatrixError } from './errors.js'
+import { mediaRoutes, type MediaOptions } from './media.js'
+export type { MediaOptions, MediaStore } from './media.js'
+export { parseMxc, mxcDownloadPath } from './mxc.js'
 import { previewRoute, type UrlPreviewResolver } from './url-preview.js'
 export type { UrlPreview, UrlPreviewResolver } from './url-preview.js'
 import { timeline } from './timeline.js'
@@ -25,6 +28,8 @@ export interface Options<Session> {
   storage: Storage
   federation?: false | FederationOptions
   push?: PushHook
+  /** Enable the local authenticated Matrix media repository. */
+  media?: MediaOptions
   /** Off by default. Opt into public HTTPS previews or provide a trusted resolver. */
   urlPreview?: boolean | UrlPreviewResolver
 }
@@ -41,6 +46,7 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       ? undefined
       : nativeFederation(serverName, storage, auth, config, options.push)
   const rooms = timeline(options, auth, federation)
+  const media = mediaRoutes(options, auth.resolve, rooms.read)
   async function handle(request: Request): Promise<Response> {
     try {
       const url = new URL(request.url)
@@ -58,11 +64,16 @@ export function createMatrixServer<Session>(options: Options<Session>) {
       }
       if (request.method === 'GET' && pathname === '/_matrix/client/v3/account/whoami')
         return json(await auth.resolve(request.headers))
-      const media = request.method === 'GET' ? previewRoute(pathname) : undefined
-      if (media || pathname.startsWith('/_matrix/client/v3/')) {
-        const result = await rooms.route(request, url, media)
+      const preview = request.method === 'GET' ? previewRoute(pathname) : undefined
+      if (preview || pathname.startsWith('/_matrix/client/v3/')) {
+        const result = await rooms.route(request, url, preview)
         return result instanceof Response ? result : json(result)
       }
+      if (
+        media &&
+        (pathname.startsWith('/_matrix/media/') || pathname.startsWith('/_matrix/client/v1/media/'))
+      )
+        return await media(request, url)
       if (
         federation &&
         (pathname.startsWith('/_matrix/key/') || pathname.startsWith('/_matrix/federation/'))
@@ -81,7 +92,7 @@ export function createMatrixServer<Session>(options: Options<Session>) {
     revokeUser: auth.revokeUser,
     exchange: auth.exchange,
     federation: federation?.api,
-    fastify: () => plugin(handle, federation?.api.ready),
+    fastify: () => plugin(handle, federation?.api.ready, !!media),
   }
 }
 export { createDocumentStorage, type StorageDocument, type DocumentCollection } from './document.js'

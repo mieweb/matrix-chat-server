@@ -253,6 +253,27 @@ test('concurrent local and remote commits survive a retry and do not trust a rem
   assert.equal((await sam.pending()).length, 2)
 })
 
+test('a concurrent redaction allows an offline text edit and its successor without restoring the target', async () => {
+  const { alice, sam } = await pair()
+  const target = await sam.send(text('Original'))
+  await alice.received(await sam.pending())
+  await alice.send({ redacts: target }, 'm.room.redaction')
+  await sam.send({
+    ...text('* Edited'),
+    'm.new_content': text('Edited'),
+    'm.relates_to': { rel_type: 'm.replace', event_id: target },
+  })
+  const next = await sam.send({ ...text('Next topic'), [CONTEXT]: [] })
+  await alice.received((await sam.pending()).slice(-2))
+  await sam.received(await alice.pending())
+  const rows = await alice.view()
+  assert.deepEqual(rows, await sam.view())
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    [next],
+  )
+})
+
 for (const erase of ['question', 'edit', 'reply']) {
   test(
     'a concurrent redaction of the ' +

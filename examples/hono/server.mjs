@@ -4,12 +4,13 @@ import { Hono } from 'hono'
 import { createMatrixServer, createSQLiteStorage, MatrixError } from '@mieweb/matrix-chat-server'
 
 // Register after the host's session middleware. The host owns the connection.
-export function mountMatrix(app, { db, serverName, identity }) {
+export function mountMatrix(app, { db, serverName, identity, media }) {
   const chat = createMatrixServer({
     serverName,
     identity,
     storage: createSQLiteStorage(db),
     federation: false,
+    media,
   })
   app.post('/chat/session', async (c) => {
     c.header('Cache-Control', 'no-store')
@@ -24,6 +25,7 @@ export function mountMatrix(app, { db, serverName, identity }) {
     }
   })
   app.all('/_matrix/client/*', (c) => chat.handle(c.req.raw))
+  if (media) app.all('/_matrix/media/*', (c) => chat.handle(c.req.raw))
   return chat
 }
 

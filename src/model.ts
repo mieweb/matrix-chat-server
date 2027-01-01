@@ -20,6 +20,7 @@ export interface RoomData {
   transactions: Record<string, string>
 }
 export interface RoomContext {
+  mediaEnabled?: boolean
   data: RoomData
   userId: string
   deviceId: string
