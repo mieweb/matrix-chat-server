@@ -236,3 +236,28 @@ test('count actual bytes, discard truncated streams and check authorization agai
   assert.equal((await post(Readable.from(interrupted()))).status, 401)
   assert.equal(objects.size, 1)
 })
+
+test('rejected uploads cancel unread bytes and keep their Matrix error if cleanup fails', async () => {
+  const { request } = await fixture()
+  for (const [headers, status] of [
+    [{}, 413],
+    [{ 'content-length': '1' }, 400],
+    [{ 'content-length': String(limit + 1) }, 413],
+  ]) {
+    let cancelled = 0
+    const source = new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.alloc(2))
+        controller.enqueue(Buffer.alloc(limit))
+      },
+      cancel() {
+        cancelled++
+        throw Error('cleanup failed')
+      },
+    })
+    const result = await request('alice', upload, 'POST', source, headers)
+    assert.equal(result.status, status)
+    assert.equal(cancelled, 1)
+    assert.equal(source.locked, false)
+  }
+})

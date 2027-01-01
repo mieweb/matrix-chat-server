@@ -17,10 +17,14 @@ export function mountMatrix(handlers, handle, { media }) {
           method: req.method,
           headers,
           signal: controller.signal,
-          body: ['GET', 'HEAD'].includes(req.method) ? undefined : req,
+          // Keep the socket writable if a rejected upload cancels its Web body.
+          body: ['GET', 'HEAD'].includes(req.method)
+            ? undefined
+            : req.iterator({ destroyOnReturn: false }),
           duplex: 'half',
         }),
       )
+      if (!req.complete && !req.readableEnded) req.resume()
       res.writeHead(response.status, Object.fromEntries(response.headers))
       if (!response.body) return res.end()
       try {

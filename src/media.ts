@@ -67,7 +67,7 @@ export function mediaRoutes<S>(
   if (!Number.isSafeInteger(maxUploadSize) || maxUploadSize <= 0)
     throw new TypeError('media.maxUploadSize must be a positive integer')
 
-  return async (request: Request, url: URL) => {
+  const serve = async (request: Request, url: URL) => {
     const { method, headers } = request
     const { pathname } = url
     const create = method === 'POST' && pathname === '/_matrix/media/v1/create'
@@ -209,5 +209,15 @@ export function mediaRoutes<S>(
       throw conflict()
     }
     return json(put ? {} : { content_uri: uri })
+  }
+
+  return async (request: Request, url: URL) => {
+    try {
+      return await serve(request, url)
+    } finally {
+      // checkedBytes releases its lock first. Cancel any remaining input even
+      // on a preflight refusal, without making the response wait for the sender.
+      void request.body?.cancel().catch(() => {})
+    }
   }
 }

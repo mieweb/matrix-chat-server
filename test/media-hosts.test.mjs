@@ -72,7 +72,11 @@ async function mount(t, host, options) {
   const chat = createMatrixServer(config)
   if (host === 'Fastify') {
     const app = Fastify()
-    t.after(() => app.close())
+    t.after(() => {
+      // The last request can have returned an error before its final chunk.
+      app.server.closeAllConnections()
+      return app.close()
+    })
     await app.register(chat.fastify())
     const origin = await app.listen({ host: '127.0.0.1', port: 0 })
     return { chat, request: (path, init) => fetch(origin + path, init) }
@@ -88,7 +92,10 @@ async function mount(t, host, options) {
       .get(prefix)(req, res)
       .catch((error) => res.destroy(error))
   })
-  t.after(() => server[Symbol.asyncDispose]())
+  t.after(() => {
+    server.closeAllConnections()
+    return server[Symbol.asyncDispose]()
+  })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   return {
@@ -135,5 +142,14 @@ for (const host of ['Fastify', 'Hono', 'Meteor bridge']) {
     const downloaded = await request(path, { headers: { authorization } })
     assert.equal(downloaded.status, 200)
     assert.deepEqual(await buffer(downloaded.body), bytes)
+    const oversized = await request(upload, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/octet-stream' },
+      body: Readable.from([bytes, bytes, bytes]),
+      duplex: 'half',
+    })
+    assert.equal(oversized.status, 413)
+    assert.equal((await oversized.json()).errcode, 'M_TOO_LARGE')
+    assert.equal(blobs.size, 1)
   })
 }

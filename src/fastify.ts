@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream'
+
 const mediaHeaders = [
   'authorization',
   'content-type',
@@ -122,15 +124,23 @@ export function plugin(
               const value = req.headers[name]
               if (value) headers.set(name, value)
             }
+            // Cancelling the Web body must leave the socket writable for a 4xx.
+            const stream = req.body instanceof Readable ? req.body : undefined
             const init = {
               method: req.method,
               headers,
               signal: controller.signal,
-              body: (req.body ?? null) as BodyInit | null,
+              body: (stream?.iterator({ destroyOnReturn: false }) ??
+                req.body ??
+                null) as BodyInit | null,
               duplex: 'half',
             }
             // Fastify streams the Web Response, including status and range headers.
-            return reply.send(await handle(new Request('http://local' + req.url, init)))
+            const response = await handle(new Request('http://local' + req.url, init))
+            // Drain the Node transport independently of the cancelled Web stream.
+            // Closing the socket now can reset a client still writing its last chunk.
+            if (stream && !stream.readableEnded) stream.resume()
+            return reply.send(response)
           },
         })
     })
